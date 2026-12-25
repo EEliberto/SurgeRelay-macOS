@@ -501,11 +501,20 @@ struct AirportSubscriptionHostRulesTests {
 
         [Proxy]
         香港 01 = anytls, fz9ra.911-gt3-rs.com, 5673, password=secret, sni=docs-1.dirvt.com
+        香港 02 = anytls, static.example.com, 5673, password=secret
+        香港 03 = anytls, custom.example.com, 5673, password=secret
 
         [Host]
         fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com
         static.example.com = 1.2.3.4
         custom.example.com = alias.example.com, server:https://dns.example/dns-query
+        ip6-localhost = ::1
+        doh.pub = server:119.29.29.29
+        taobao.com = server:223.6.6.6
+        *.taobao.com = server:223.6.6.6
+        *.qq.com = server:119.28.28.28
+        router.asus.com = server:system
+        *.lan = server:system
         """
 
         let mappings = AirportSubscriptionParser.hostMappings(from: Data(profile.utf8))
@@ -517,6 +526,38 @@ struct AirportSubscriptionHostRulesTests {
             "static.example.com = 1.2.3.4",
             "custom.example.com = alias.example.com, server:https://dns.example/dns-query",
         ])
+    }
+
+    @Test func excludesGenericTemplateHostEntriesWhenSubscriptionHasNoMatchingHost() {
+        let flowerCloudLikeProfile = """
+        [General]
+        dns-server = 223.5.5.5, 119.29.29.29
+        encrypted-dns-server = https://dns.alidns.com/dns-query
+
+        [Proxy]
+        日本实验性 1 = trojan, fc513sh2-6ed6.aws-agent.com, 10122, password=secret
+
+        [Host]
+        ip6-localhost = ::1
+        ip6-loopback = ::1
+        doh.pub = server:119.29.29.29
+        taobao.com = server:223.6.6.6
+        *.taobao.com = server:223.6.6.6
+        *.qq.com = server:119.28.28.28
+        routerlogin.net = server:system
+        _hotspot_.m2m = server:system
+        *.lan = server:system
+        """
+
+        let subscription = AirportSubscription(
+            name: "FlowerCloud",
+            sourceURL: "https://api-huacloud.dev/sub?token=1"
+        )
+        let mappings = AirportSubscriptionParser.hostMappings(
+            from: Data(flowerCloudLikeProfile.utf8),
+            subscription: subscription
+        )
+        #expect(mappings.isEmpty)
     }
 
     @Test func updatesIdempotentlyDeduplicatesAndCleansUpOnRemoval() throws {

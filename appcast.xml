@@ -4,9 +4,9 @@
         <title>Surge Relay</title>
         <item>
             <title>261225</title>
-            <pubDate>Fri, 25 Dec 2026 20:49:00 +0800</pubDate>
+            <pubDate>Fri, 25 Dec 2026 20:58:10 +0800</pubDate>
             <link>https://github.com/EEliberto/SurgeRelay-macOS/releases/tag/v261225</link>
-            <sparkle:version>27122501</sparkle:version>
+            <sparkle:version>27122502</sparkle:version>
             <sparkle:shortVersionString>261225</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
@@ -16,13 +16,13 @@
 
 1. 调整机场订阅默认请求标识为 `Surge/3500`：拉取同时区分新旧客户端协议的订阅时，默认即可获取 `AnyTLS` 等新版 Surge 原生节点配置（同时兼容 HTTP 重定向场景）。
 
-2. 新增机场 `[Host]` 主机映射与专用加密 DNS 自动同步：自动解析订阅中的 `[Host]` 映射与 `encrypted-dns-server`，以 Surge 原生支持的 `别名, server:<DoH>` 格式写入目标配置的 `# >>> Surge Relay 机场主机映射` 区块；既不写死静态 IP，也不会覆盖全局 `[General]` 与 `[SSID Setting]` DNS 设置，并自动将对应 DoH 域名加入直连规则。
+2. 新增机场 `[Host]` 主机映射与专用加密 DNS 自动同步：仅提取与各机场节点服务器、订阅/重定向地址及专用 DoH 域名直接相关的 `[Host]` 映射（自动过滤机场订阅中附带的通用站点与局域网模板条目，如 `taobao.com`、`*.qq.com`、`*.lan` 等），以 Surge 原生支持的 `别名, server:<DoH>` 格式写入目标配置的 `# >>> Surge Relay 机场主机映射` 区块；既不写死静态 IP，也不会覆盖全局 `[General]` 与 `[SSID Setting]` DNS 设置，并自动将对应 DoH 域名加入直连规则。
 
 3. 优化幂等更新与防重复写入：机场主机映射、直连规则、外部 `.proxies` 策略文件及订阅缓存均改为仅在内容实际变化时写入磁盘，并自动去重旧的手写同域名条目，避免对 iCloud Drive 产生多余写入和无效同步。
 
 Surge Relay 致力于为你带来更好的 Surge Pro 体验，如果你在使用中遇到任何问题，欢迎在 GitHub 提交 Issue。
 ]]></description>
-            <enclosure url="https://github.com/EEliberto/SurgeRelay-macOS/releases/download/v261225/Surge-Relay-261225-build-27122501.dmg" type="application/octet-stream" sparkle:edSignature="PR91tJaSLvsPkIVQK3UdcZd1UeDlMaoXp2qDxv1bhk1qsjhEqMiIbibSenRoO3H1aWpps/e3AIdtt/rY4xlpBw==" length="28925479"/>
+            <enclosure url="https://github.com/EEliberto/SurgeRelay-macOS/releases/download/v261225/Surge-Relay-261225-build-27122502.dmg" type="application/octet-stream" sparkle:edSignature="xAFOFH7Ab4NX8KDiCKu3FVRRi2ICS/6qBzjI3gYsNjf3Cne6YU+rDbTMmE/f8jUvVhUZ5GxyyNmhBZszVsyhAA==" length="28927211"/>
         </item>
         <item>
             <title>261119</title>

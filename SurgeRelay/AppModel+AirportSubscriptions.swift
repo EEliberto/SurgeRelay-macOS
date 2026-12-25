@@ -496,7 +496,7 @@ extension AppModel {
             .filter { $0.isEnabled && $0.isConfigured }
             .flatMap { subscription -> [AirportHostMapping] in
                 guard let data = try? AirportSubscriptionStore.data(for: subscription.id) else { return [] }
-                return AirportSubscriptionParser.hostMappings(from: data)
+                return AirportSubscriptionParser.hostMappings(from: data, subscription: subscription)
             }
     }
 

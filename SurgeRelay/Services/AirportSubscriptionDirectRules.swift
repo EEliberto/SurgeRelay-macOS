@@ -105,7 +105,7 @@ enum AirportSubscriptionDirectRules {
         return lines.joined(separator: newline)
     }
 
-    private static func proxyServerHost(from definition: String) -> String? {
+    static func proxyServerHost(from definition: String) -> String? {
         let tokens = commaSeparatedTokens(in: definition)
         guard tokens.count >= 3 else { return nil }
         let type = tokens[0].lowercased()

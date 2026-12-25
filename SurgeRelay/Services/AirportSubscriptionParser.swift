@@ -41,7 +41,7 @@ enum AirportSubscriptionParser {
         return text
     }
 
-    static func hostMappings(from data: Data) -> [AirportHostMapping] {
+    static func hostMappings(from data: Data, subscription: AirportSubscription? = nil) -> [AirportHostMapping] {
         guard let text = decodedProfileText(from: data) else { return [] }
         let lines = text.components(separatedBy: .newlines)
 
@@ -82,7 +82,7 @@ enum AirportSubscriptionParser {
 
         guard let hostLines = sectionSlice(named: "Host") else { return [] }
         var seenKeys = Set<String>()
-        return hostLines.compactMap { line in
+        let parsedMappings = hostLines.compactMap { line -> AirportHostMapping? in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("//"), !trimmed.hasPrefix(";"),
                   let equals = trimmed.firstIndex(of: "=") else { return nil }
@@ -98,6 +98,85 @@ enum AirportSubscriptionParser {
                 encryptedDNSServers: encryptedDNSServers
             )
         }
+        guard !parsedMappings.isEmpty else { return [] }
+
+        var relevantHosts = Set<String>()
+        if let proxyEntries = try? proxyEntries(from: data) {
+            for entry in proxyEntries {
+                if let host = AirportSubscriptionDirectRules.proxyServerHost(from: entry.definition),
+                   let normalized = normalizedHostname(host) {
+                    relevantHosts.insert(normalized)
+                }
+            }
+        }
+        if let subscription {
+            if let url = URL(string: subscription.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+               let host = url.host,
+               let normalized = normalizedHostname(host) {
+                relevantHosts.insert(normalized)
+            }
+            for redirectHost in subscription.redirectHosts {
+                if let normalized = normalizedHostname(redirectHost) {
+                    relevantHosts.insert(normalized)
+                }
+            }
+        }
+        for server in encryptedDNSServers {
+            if let host = URL(string: server)?.host,
+               let normalized = normalizedHostname(host) {
+                relevantHosts.insert(normalized)
+            }
+        }
+
+        // Expand chained CNAME/alias targets starting from airport-owned hosts so
+        // related entries (e.g. a secondary rule for the alias target) stay included,
+        // while generic Surge template entries (taobao.com, *.lan, etc.) are excluded.
+        for _ in 0..<4 {
+            var added = false
+            for mapping in parsedMappings where hostKeyMatchesRelevantHosts(mapping.hostKey, relevantHosts: relevantHosts) {
+                let firstToken = commaSeparatedTokens(in: mapping.value).first ?? ""
+                if let aliasHost = normalizedHostname(firstToken),
+                   !firstToken.lowercased().hasPrefix("server:"),
+                   !firstToken.lowercased().hasPrefix("script:"),
+                   relevantHosts.insert(aliasHost).inserted {
+                    added = true
+                }
+            }
+            if !added { break }
+        }
+
+        return parsedMappings.filter {
+            hostKeyMatchesRelevantHosts($0.hostKey, relevantHosts: relevantHosts)
+        }
+    }
+
+    private static func normalizedHostname(_ raw: String) -> String? {
+        var host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty, !host.contains(":"), !AirportSubscriptionDirectRules.isIPAddress(host) else {
+            return nil
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-")
+        guard host.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return host
+    }
+
+    private static func hostKeyMatchesRelevantHosts(_ rawHostKey: String, relevantHosts: Set<String>) -> Bool {
+        let key = rawHostKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty, !key.contains(":") else { return false }
+        if key.hasPrefix("*.") {
+            let suffix = String(key.dropFirst(2))
+            // Require at least two domain labels for wildcards so *.lan / *.com never match broadly.
+            guard suffix.contains("."), let normalizedSuffix = normalizedHostname(suffix) else { return false }
+            return relevantHosts.contains { host in
+                host == normalizedSuffix || host.hasSuffix("." + normalizedSuffix)
+            }
+        }
+        guard let normalized = normalizedHostname(key) else { return false }
+        return relevantHosts.contains(normalized)
     }
 
     static func proxyEntries(from data: Data) throws -> [AirportProxyEntry] {
