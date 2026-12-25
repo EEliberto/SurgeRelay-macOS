@@ -34,7 +34,10 @@ enum AirportPolicyFileStore {
         let directory = configurationURL.deletingLastPathComponent()
 
         for (fileName, content) in files {
-            try Data(content.utf8).write(to: directory.appending(path: fileName), options: .atomic)
+            let destination = directory.appending(path: fileName)
+            let payload = Data(content.utf8)
+            if let existing = try? Data(contentsOf: destination), existing == payload { continue }
+            try payload.write(to: destination, options: .atomic)
         }
 
         let expected = Set(files.keys)

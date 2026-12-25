@@ -479,3 +479,142 @@ struct AirportPolicyFileStoreTests {
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: "User.proxies").path))
     }
 }
+
+struct AirportSubscriptionDownloadTests {
+    @Test func usesSurge3500AsDefaultUserAgent() {
+        let url = URL(string: "https://example.com/sub")!
+        let request = AirportSubscriptionDownload.makeRequest(url: url)
+
+        #expect(AirportSubscriptionDownload.defaultUserAgent == "Surge/3500")
+        #expect(request.value(forHTTPHeaderField: "User-Agent") == "Surge/3500")
+        #expect(request.value(forHTTPHeaderField: "Cache-Control") == "no-cache, no-store")
+        #expect(request.value(forHTTPHeaderField: "Pragma") == "no-cache")
+    }
+}
+
+struct AirportSubscriptionHostRulesTests {
+    @Test func extractsHostMappingsAndEncryptedDNSFromSurgeProfile() {
+        let profile = """
+        [General]
+        dns-server = 223.5.5.5, 119.29.29.29
+        encrypted-dns-server = https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4, https://radar.rlose.com/api-query/r32q37lg4x6qi4
+
+        [Proxy]
+        香港 01 = anytls, fz9ra.911-gt3-rs.com, 5673, password=secret, sni=docs-1.dirvt.com
+
+        [Host]
+        fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com
+        static.example.com = 1.2.3.4
+        custom.example.com = alias.example.com, server:https://dns.example/dns-query
+        """
+
+        let mappings = AirportSubscriptionParser.hostMappings(from: Data(profile.utf8))
+        #expect(mappings.count == 3)
+
+        let lines = AirportSubscriptionHostRules.formattedLines(for: mappings)
+        #expect(lines == [
+            "fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com, server:https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4, https://radar.rlose.com/api-query/r32q37lg4x6qi4",
+            "static.example.com = 1.2.3.4",
+            "custom.example.com = alias.example.com, server:https://dns.example/dns-query",
+        ])
+    }
+
+    @Test func updatesIdempotentlyDeduplicatesAndCleansUpOnRemoval() throws {
+        let mappings = [
+            AirportHostMapping(
+                hostKey: "fz9ra.911-gt3-rs.com",
+                value: "r32q37lg4x6qi4.if5lu.dirvt.com",
+                encryptedDNSServers: [
+                    "https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4",
+                    "https://radar.rlose.com/api-query/r32q37lg4x6qi4",
+                ]
+            )
+        ]
+
+        let source = """
+        [General]
+        loglevel = notify
+
+        [Host]
+        fz9ra.911-gt3-rs.com = old.example.com
+        iosapps.itunes.g.aaplimg.com = iosapps.itunes.apple.com.download.ks-cdn.com
+
+        [Rule]
+        FINAL,DIRECT
+        """
+
+        let first = try AirportSubscriptionHostRules.updating(source, hostMappings: mappings)
+        #expect(!first.contains("old.example.com"))
+        #expect(first.contains("# >>> Surge Relay 机场主机映射\nfz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com, server:https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4, https://radar.rlose.com/api-query/r32q37lg4x6qi4\n# <<< Surge Relay 机场主机映射\n"))
+        #expect(first.contains("iosapps.itunes.g.aaplimg.com = iosapps.itunes.apple.com.download.ks-cdn.com"))
+
+        // Idempotent ("自动叠戴"): running again yields exact same text.
+        #expect(try AirportSubscriptionHostRules.updating(first, hostMappings: mappings) == first)
+
+        // Updating with rotated DoH/target replaces in place.
+        let rotated = [
+            AirportHostMapping(
+                hostKey: "fz9ra.911-gt3-rs.com",
+                value: "newprefix.if5lu.dirvt.com",
+                encryptedDNSServers: ["https://radar.rlose.com/api-query/newprefix"]
+            )
+        ]
+        let second = try AirportSubscriptionHostRules.updating(first, hostMappings: rotated)
+        #expect(!second.contains("r32q37lg4x6qi4"))
+        #expect(second.contains("newprefix.if5lu.dirvt.com, server:https://radar.rlose.com/api-query/newprefix"))
+
+        // Removing all host mappings strips managed block while preserving user Host entries.
+        let cleaned = try AirportSubscriptionHostRules.updating(second, hostMappings: [])
+        #expect(!cleaned.contains(AirportSubscriptionHostRules.startMarker))
+        #expect(cleaned.contains("[Host]\niosapps.itunes.g.aaplimg.com = iosapps.itunes.apple.com.download.ks-cdn.com"))
+    }
+
+    @Test func insertsAndRemovesMissingHostSectionCleanly() throws {
+        let mappings = [
+            AirportHostMapping(
+                hostKey: "fz9ra.911-gt3-rs.com",
+                value: "r32q37lg4x6qi4.if5lu.dirvt.com",
+                encryptedDNSServers: ["https://radar.rlose.com/api-query/r32q37lg4x6qi4"]
+            )
+        ]
+        let original = "[General]\nloglevel = notify\n\n[Rule]\nFINAL,DIRECT\n"
+        let updated = try AirportSubscriptionHostRules.updating(original, hostMappings: mappings)
+        #expect(updated.contains("[Host]\n# >>> Surge Relay 机场主机映射\n"))
+        let restored = try AirportSubscriptionHostRules.updating(updated, hostMappings: [])
+        #expect(restored == original)
+    }
+
+    @Test func includesEncryptedDNSServersInDirectRulesAndAvoidsRedundantDiskWrites() throws {
+        let mappings = [
+            AirportHostMapping(
+                hostKey: "fz9ra.911-gt3-rs.com",
+                value: "r32q37lg4x6qi4.if5lu.dirvt.com",
+                encryptedDNSServers: [
+                    "https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4",
+                    "https://radar.rlose.com/api-query/r32q37lg4x6qi4",
+                ]
+            )
+        ]
+        let rules = AirportSubscriptionDirectRules.rules(for: [], proxyEntries: [], hostMappings: mappings)
+        #expect(rules == [
+            "DOMAIN-SUFFIX,radar.rlose.com,DIRECT",
+            "DOMAIN-SUFFIX,zone.rlose.com,DIRECT",
+        ])
+
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profile = directory.appending(path: "Gateway.conf")
+        try Data().write(to: profile)
+        let files = ["MESL.proxies": "# Generated by Surge Relay; subscription-id=1\nNode = direct\n"]
+
+        try AirportPolicyFileStore.write(files: files, beside: profile)
+        let policyURL = directory.appending(path: "MESL.proxies")
+        let firstMTime = try FileManager.default.attributesOfItem(atPath: policyURL.path)[.modificationDate] as? Date
+        Thread.sleep(forTimeInterval: 0.05)
+        try AirportPolicyFileStore.write(files: files, beside: profile)
+        let secondMTime = try FileManager.default.attributesOfItem(atPath: policyURL.path)[.modificationDate] as? Date
+        #expect(firstMTime == secondMTime)
+    }
+}

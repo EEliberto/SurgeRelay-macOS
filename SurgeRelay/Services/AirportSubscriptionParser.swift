@@ -5,6 +5,12 @@ struct AirportProxyEntry: Equatable, Sendable {
     let definition: String
 }
 
+struct AirportHostMapping: Equatable, Sendable {
+    let hostKey: String
+    let value: String
+    let encryptedDNSServers: [String]
+}
+
 struct ProcessedAirportProxyEntry: Equatable, Sendable {
     let originalName: String
     let name: String
@@ -24,15 +30,79 @@ struct AirportNodeProcessingResult: Equatable, Sendable {
 }
 
 enum AirportSubscriptionParser {
-    static func proxyEntries(from data: Data) throws -> [AirportProxyEntry] {
-        guard let initial = decodedText(data) else {
-            throw RelayError.invalidOutput("订阅内容不是可识别的文本或 Base64 文本。")
-        }
+    static func decodedProfileText(from data: Data) -> String? {
+        guard let initial = decodedText(data) else { return nil }
         var text = initial.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         // Some subscription providers wrap an already encoded response again.
         for _ in 0..<3 {
             guard let decoded = decodedBase64TextIfNeeded(text) else { break }
             text = decoded.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        }
+        return text
+    }
+
+    static func hostMappings(from data: Data) -> [AirportHostMapping] {
+        guard let text = decodedProfileText(from: data) else { return [] }
+        let lines = text.components(separatedBy: .newlines)
+
+        func sectionSlice(named sectionName: String) -> ArraySlice<String>? {
+            guard let header = lines.firstIndex(where: {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare("[\(sectionName)]") == .orderedSame
+            }) else { return nil }
+            let start = lines.index(after: header)
+            let end = lines[start...].firstIndex(where: {
+                let value = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return value.hasPrefix("[") && value.hasSuffix("]")
+            }) ?? lines.endIndex
+            return lines[start..<end]
+        }
+
+        var encryptedDNSServers: [String] = []
+        var seenServers = Set<String>()
+        let supportedDNSSchemes = ["https://", "http://", "h3://", "quic://", "tls://", "tcp://"]
+        if let generalLines = sectionSlice(named: "General") {
+            for line in generalLines {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("//"),
+                      let equals = trimmed.firstIndex(of: "=") else { continue }
+                let key = trimmed[..<equals].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard key == "encrypted-dns-server" else { continue }
+                let rawValue = String(trimmed[trimmed.index(after: equals)...])
+                for token in commaSeparatedTokens(in: rawValue) {
+                    let server = token.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lower = server.lowercased()
+                    guard supportedDNSSchemes.contains(where: lower.hasPrefix),
+                          !server.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                          seenServers.insert(lower).inserted else { continue }
+                    encryptedDNSServers.append(server)
+                }
+            }
+        }
+
+        guard let hostLines = sectionSlice(named: "Host") else { return [] }
+        var seenKeys = Set<String>()
+        return hostLines.compactMap { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#"), !trimmed.hasPrefix("//"), !trimmed.hasPrefix(";"),
+                  let equals = trimmed.firstIndex(of: "=") else { return nil }
+            let hostKey = String(trimmed[..<equals]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(trimmed[trimmed.index(after: equals)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !hostKey.isEmpty, !value.isEmpty,
+                  !hostKey.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  seenKeys.insert(hostKey.lowercased()).inserted else { return nil }
+            return AirportHostMapping(
+                hostKey: hostKey,
+                value: value,
+                encryptedDNSServers: encryptedDNSServers
+            )
+        }
+    }
+
+    static func proxyEntries(from data: Data) throws -> [AirportProxyEntry] {
+        guard let text = decodedProfileText(from: data) else {
+            throw RelayError.invalidOutput("订阅内容不是可识别的文本或 Base64 文本。")
         }
         let lines = text.components(separatedBy: .newlines)
         let proxyLines: ArraySlice<String>

@@ -60,15 +60,7 @@ extension AppModel {
         do {
             // Install direct rules before the first request, even without cached nodes.
             try synchronizeAirportSubscriptionDirectRules()
-            var request = URLRequest(
-                url: url,
-                cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
-                timeoutInterval: 30
-            )
-            request.timeoutInterval = 30
-            request.setValue("Surge Relay", forHTTPHeaderField: "User-Agent")
-            request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
-            request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+            let request = AirportSubscriptionDownload.makeRequest(url: url)
             let redirectDelegate = AirportSubscriptionRedirectDelegate { [weak self] host in
                 guard let self else { return false }
                 return await self.registerAirportRedirectHost(host, id: id, sourceURL: sourceURL)
@@ -316,15 +308,20 @@ extension AppModel {
         _ = airportConfigurationPreviewRevision
         if let airportConfigurationPreviewCache { return airportConfigurationPreviewCache }
         let cachedEntries = cachedAirportProxyEntries()
+        let cachedHosts = cachedAirportHostMappings()
+        let hostBlock = AirportSubscriptionHostRules.block(for: cachedHosts)
+        let hostPreview = hostBlock.isEmpty ? "" : "\n\n[Host]\n" + hostBlock
         let directPreview = AirportSubscriptionDirectRules.rules(
             for: airportSubscriptions,
-            proxyEntries: cachedEntries
+            proxyEntries: cachedEntries,
+            hostMappings: cachedHosts
         ).isEmpty ? "" : "\n\n[Rule]\n" + AirportSubscriptionDirectRules.block(
             for: airportSubscriptions,
-            proxyEntries: cachedEntries
+            proxyEntries: cachedEntries,
+            hostMappings: cachedHosts
         )
         let preview = (try? generatedAirportConfiguration().preview)
-            ?? ("请先刷新所有已启用机场，以生成外部策略文件与 [Proxy Group] 预览。" + directPreview)
+            ?? ("请先刷新所有已启用机场，以生成外部策略文件与 [Proxy Group] 预览。" + hostPreview + directPreview)
         airportConfigurationPreviewCache = preview
         return preview
     }
@@ -348,12 +345,21 @@ extension AppModel {
             legacyHeader: "# 机场订阅汇总"
         )
 
+        let cachedEntries = cachedAirportProxyEntries()
+        let cachedHosts = cachedAirportHostMappings()
+        updated = try AirportSubscriptionHostRules.updating(
+            updated,
+            hostMappings: cachedHosts
+        )
         updated = try AirportSubscriptionDirectRules.updating(
             updated,
             subscriptions: airportSubscriptions,
-            proxyEntries: cachedAirportProxyEntries()
+            proxyEntries: cachedEntries,
+            hostMappings: cachedHosts
         )
-        try Data(updated.utf8).write(to: configurationURL, options: .atomic)
+        if updated != original {
+            try Data(updated.utf8).write(to: configurationURL, options: .atomic)
+        }
         try? FileManager.default.removeItem(at: legacyAirportConfigurationBackupURL(for: configurationURL))
         statusMessage = "已写入 \(configurationURL.lastPathComponent)"
     }
@@ -362,13 +368,19 @@ extension AppModel {
         guard !isClientMode else { return }
         var failures: [String] = []
         let entries = cachedAirportProxyEntries()
+        let hostMappings = cachedAirportHostMappings()
         for target in surgeConfigurationTargets where target.isEnabled {
             do {
                 let original = try String(contentsOf: target.url, encoding: .utf8)
-                let updated = try AirportSubscriptionDirectRules.updating(
+                var updated = try AirportSubscriptionHostRules.updating(
                     original,
+                    hostMappings: hostMappings
+                )
+                updated = try AirportSubscriptionDirectRules.updating(
+                    updated,
                     subscriptions: airportSubscriptions,
-                    proxyEntries: entries
+                    proxyEntries: entries,
+                    hostMappings: hostMappings
                 )
                 if updated != original {
                     try Data(updated.utf8).write(to: target.url, options: .atomic)
@@ -479,6 +491,15 @@ extension AppModel {
         }
     }
 
+    private func cachedAirportHostMappings() -> [AirportHostMapping] {
+        airportSubscriptions
+            .filter { $0.isEnabled && $0.isConfigured }
+            .flatMap { subscription -> [AirportHostMapping] in
+                guard let data = try? AirportSubscriptionStore.data(for: subscription.id) else { return [] }
+                return AirportSubscriptionParser.hostMappings(from: data)
+            }
+    }
+
     private func generatedAirportConfiguration() throws -> (
         groupBlock: String,
         preview: String,
@@ -522,12 +543,23 @@ extension AppModel {
         groupLines.append("# <<< Surge Relay 机场分组")
         let groupBlock = groupLines.joined(separator: "\n")
         let cachedEntries = cachedAirportProxyEntries()
+        let cachedHosts = cachedAirportHostMappings()
+        let hostBlock = AirportSubscriptionHostRules.block(for: cachedHosts)
         let directBlock = AirportSubscriptionDirectRules.block(
             for: airportSubscriptions,
-            proxyEntries: cachedEntries
+            proxyEntries: cachedEntries,
+            hostMappings: cachedHosts
         )
         let externalPreview = policyPreviews.joined(separator: "\n\n")
-        let preview = "# 外部策略文件\n\(externalPreview)\n\n[Proxy Group]\n\(groupBlock)\n\n[Rule]\n\(directBlock)"
+        var previewSections = [
+            "# 外部策略文件\n\(externalPreview)",
+            "[Proxy Group]\n\(groupBlock)",
+        ]
+        if !hostBlock.isEmpty {
+            previewSections.append("[Host]\n\(hostBlock)")
+        }
+        previewSections.append("[Rule]\n\(directBlock)")
+        let preview = previewSections.joined(separator: "\n\n")
         return (groupBlock, preview, policyFiles)
     }
 

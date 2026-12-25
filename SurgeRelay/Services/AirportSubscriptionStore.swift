@@ -13,7 +13,9 @@ enum AirportSubscriptionStore {
     }
 
     static func save(_ data: Data, for id: UUID) throws {
-        try data.write(to: cacheURL(for: id), options: .atomic)
+        let url = cacheURL(for: id)
+        if let existing = try? Data(contentsOf: url), existing == data { return }
+        try data.write(to: url, options: .atomic)
     }
 
     static func data(for id: UUID) throws -> Data {

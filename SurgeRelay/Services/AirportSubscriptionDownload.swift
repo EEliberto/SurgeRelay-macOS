@@ -3,6 +3,21 @@ import Foundation
 /// Subscription control-plane requests must not inherit the system proxy/PAC settings.
 /// Surge enhanced mode is handled separately by AirportSubscriptionDirectRules.
 enum AirportSubscriptionDownload {
+    static let defaultUserAgent = "Surge/3500"
+
+    static func makeRequest(url: URL) -> URLRequest {
+        var request = URLRequest(
+            url: url,
+            cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+            timeoutInterval: 30
+        )
+        request.timeoutInterval = 30
+        request.setValue(defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        return request
+    }
+
     static func session(delegate: AirportSubscriptionRedirectDelegate) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [
@@ -33,6 +48,13 @@ final class AirportSubscriptionRedirectDelegate: NSObject, URLSessionTaskDelegat
               ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
               let host = url.host,
               await registerHost(host) else { return nil }
-        return request
+        var redirectedRequest = request
+        if redirectedRequest.value(forHTTPHeaderField: "User-Agent") == nil {
+            redirectedRequest.setValue(
+                AirportSubscriptionDownload.defaultUserAgent,
+                forHTTPHeaderField: "User-Agent"
+            )
+        }
+        return redirectedRequest
     }
 }
