@@ -560,6 +560,29 @@ struct AirportSubscriptionHostRulesTests {
         #expect(mappings.isEmpty)
     }
 
+    @Test func skipsGenericPublicDNSServersWhilePreservingAirportAliasAndPrivateDoH() {
+        let flowerCloudProfile = """
+        [General]
+        encrypted-dns-server = tls://119.29.29.29, tls://223.5.5.5, https://dns.alidns.com/dns-query, https://doh.pub/dns-query
+
+        [Proxy]
+        日本实验性 1 = trojan, 2ad30bj6-fc51.aws-agent.com, 10122, password=secret
+
+        [Host]
+        doh.pub = server:119.29.29.29
+        dns.alidns.com = server:223.5.5.5
+        2ad30bj6-fc51.aws-agent.com = 59415bj8-09x2.apt-agent.dev
+        """
+
+        let mappings = AirportSubscriptionParser.hostMappings(from: Data(flowerCloudProfile.utf8))
+        #expect(mappings.count == 1)
+        #expect(mappings[0].encryptedDNSServers.isEmpty)
+        #expect(AirportSubscriptionHostRules.formattedLines(for: mappings) == [
+            "2ad30bj6-fc51.aws-agent.com = 59415bj8-09x2.apt-agent.dev",
+        ])
+        #expect(AirportSubscriptionDirectRules.rules(for: [], proxyEntries: [], hostMappings: mappings).isEmpty)
+    }
+
     @Test func updatesIdempotentlyDeduplicatesAndCleansUpOnRemoval() throws {
         let mappings = [
             AirportHostMapping(

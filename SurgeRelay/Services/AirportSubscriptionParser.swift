@@ -74,6 +74,7 @@ enum AirportSubscriptionParser {
                     let lower = server.lowercased()
                     guard supportedDNSSchemes.contains(where: lower.hasPrefix),
                           !server.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                          !isGenericPublicDNSServer(server),
                           seenServers.insert(lower).inserted else { continue }
                     encryptedDNSServers.append(server)
                 }
@@ -148,6 +149,38 @@ enum AirportSubscriptionParser {
         return parsedMappings.filter {
             hostKeyMatchesRelevantHosts($0.hostKey, relevantHosts: relevantHosts)
         }
+    }
+
+    private static func isGenericPublicDNSServer(_ server: String) -> Bool {
+        guard let url = URL(string: server), let rawHost = url.host else { return false }
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") { host.removeLast() }
+
+        let publicDNSExactHosts: Set<String> = [
+            "119.29.29.29", "119.28.28.28",
+            "223.5.5.5", "223.6.6.6",
+            "180.76.76.76",
+            "114.114.114.114", "114.114.115.115",
+            "1.1.1.1", "1.0.0.1",
+            "8.8.8.8", "8.8.4.4",
+            "9.9.9.9", "149.112.112.112",
+            "2606:4700:4700::1111", "2606:4700:4700::1001",
+            "2001:4860:4860::8888", "2001:4860:4860::8844",
+            "2400:3200::1", "2400:3200:baba::1", "2402:4e00::",
+            "dns.alidns.com", "alidns.com",
+            "doh.pub", "dot.pub", "sm2.doh.pub", "dns.pub",
+            "doh.360.cn", "dot.360.cn",
+            "dns.google", "dns.google.com",
+            "one.one.one.one",
+            "dns.quad9.net", "dns9.quad9.net", "dns10.quad9.net", "dns11.quad9.net",
+            "dns.adguard.com", "dns.adguard-dns.com", "unfiltered.adguard-dns.com",
+        ]
+        if publicDNSExactHosts.contains(host) { return true }
+        if host == "cloudflare-dns.com" || host.hasSuffix(".cloudflare-dns.com") { return true }
+        return false
     }
 
     private static func normalizedHostname(_ raw: String) -> String? {
