@@ -26,9 +26,7 @@ struct AirportSubscriptionsView: View {
                         Label {
                             Text("尚未添加机场")
                         } icon: {
-                            Image("AirportSubscriptionIcon")
-                                .resizable()
-                                .frame(width: 44, height: 44)
+                            CrispAssetIcon(name: "AirportSubscriptionIcon", size: 44, contentMode: .fit)
                         }
                     } actions: {
                         Button("添加机场") { editorRoute = AirportEditorRoute(subscription: nil) }
@@ -120,8 +118,6 @@ struct AirportSubscriptionsView: View {
         HStack(spacing: 12) {
             airportIcon(subscription)
                 .frame(width: 30, height: 30)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .opacity(subscription.isEnabled ? 1 : 0.45)
             VStack(alignment: .leading, spacing: 3) {
                 Text(subscription.name)
                     .fontWeight(.medium)
@@ -186,17 +182,32 @@ struct AirportSubscriptionsView: View {
 
     @ViewBuilder
     private func airportIcon(_ subscription: AirportSubscription) -> some View {
-        if let url = URL(string: subscription.iconURL.trimmingCharacters(in: .whitespacesAndNewlines)),
-           !subscription.iconURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            AsyncImage(url: url) { phase in
-                if let image = phase.image {
-                    image.resizable().scaledToFit()
-                } else {
-                    Image("AirportSubscriptionIcon").resizable().scaledToFit()
-                }
+        let opacity: CGFloat = subscription.isEnabled ? 1 : 0.45
+        let trimmed = subscription.iconURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, let url = URL(string: trimmed) {
+            CrispRemoteIcon(
+                url: url,
+                size: 30,
+                contentMode: .fit,
+                cornerRadius: 7,
+                opacity: opacity
+            ) { _ in
+                CrispAssetIcon(
+                    name: "AirportSubscriptionIcon",
+                    size: 30,
+                    contentMode: .fit,
+                    cornerRadius: 7,
+                    opacity: opacity
+                )
             }
         } else {
-            Image("AirportSubscriptionIcon").resizable().scaledToFit()
+            CrispAssetIcon(
+                name: "AirportSubscriptionIcon",
+                size: 30,
+                contentMode: .fit,
+                cornerRadius: 7,
+                opacity: opacity
+            )
         }
     }
 

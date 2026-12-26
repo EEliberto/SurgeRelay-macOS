@@ -31,7 +31,7 @@ enum WebManagementAPI {
                 return .json(settingsPayload(model: model))
             case ("PUT", "/api/settings/general"):
                 let mutation = try request.decodeBody(WebGeneralSettingsMutation.self)
-                try applyGeneralSettings(mutation, to: model)
+                applyGeneralSettings(mutation, to: model)
                 return .json(ActionPayload(ok: true, message: "通用设置已保存。"))
             case ("PUT", "/api/settings/web"):
                 let mutation = try request.decodeBody(WebServerSettingsMutation.self)
@@ -163,7 +163,6 @@ enum WebManagementAPI {
             launchAtLogin: model.settings.launchAtLogin,
             automaticallyPublish: model.settings.automaticallyPublish,
             iconSearchRegion: model.settings.iconSearchRegion,
-            airportProxyDNSServer: model.settings.airportProxyDNSServer,
             webServerEnabled: model.settings.webServerEnabled,
             webServerPort: model.settings.webServerPort,
             webServerState: webServerStateTitle(model.webServerState),
@@ -198,10 +197,7 @@ enum WebManagementAPI {
         }
     }
 
-    private static func applyGeneralSettings(_ mutation: WebGeneralSettingsMutation, to model: AppModel) throws {
-        if let airportProxyDNSServer = mutation.airportProxyDNSServer {
-            _ = try model.updateAirportProxyDNSServer(airportProxyDNSServer)
-        }
+    private static func applyGeneralSettings(_ mutation: WebGeneralSettingsMutation, to model: AppModel) {
         if let refreshIntervalMinutes = mutation.refreshIntervalMinutes {
             model.settings.refreshIntervalMinutes = max(0, refreshIntervalMinutes)
             model.restartScheduler()
@@ -855,7 +851,6 @@ private struct WebSettingsPayload: Encodable {
     let launchAtLogin: Bool
     let automaticallyPublish: Bool
     let iconSearchRegion: String
-    let airportProxyDNSServer: String
     let webServerEnabled: Bool
     let webServerPort: Int
     let webServerState: String
@@ -884,7 +879,6 @@ private struct WebGeneralSettingsMutation: Decodable {
     let launchAtLogin: Bool?
     let automaticallyPublish: Bool?
     let iconSearchRegion: String?
-    let airportProxyDNSServer: String?
     let platforms: [String: Bool]?
 }
 

@@ -385,9 +385,6 @@ extension AppModel {
         next.refreshIntervalMinutes = remote.refreshIntervalMinutes
         next.automaticallyPublish = remote.automaticallyPublish
         next.iconSearchRegion = remote.iconSearchRegion
-        let remoteProxyDNS = remote.airportProxyDNSServer ?? ""
-        let proxyDNSChanged = next.airportProxyDNSServer != remoteProxyDNS
-        next.airportProxyDNSServer = remoteProxyDNS
         next.webServerEnabled = remote.webServerEnabled
         next.webServerPort = remote.webServerPort
         next.scriptHubModuleURL = remote.scriptHubModuleURL
@@ -433,9 +430,6 @@ extension AppModel {
             next.githubToken = ""
         }
         settings = next
-        if proxyDNSChanged {
-            invalidateAirportConfigurationPreview()
-        }
     }
 
     func remoteClient() throws -> RemoteManagementClient {

@@ -396,23 +396,6 @@ final class AppModel {
         PersistenceStore.saveSettings(settings)
     }
 
-    @discardableResult
-    func updateAirportProxyDNSServer(_ raw: String) throws -> String {
-        let normalized = try AppSettings.normalizedProxyDNSServerInput(raw)
-        let changed = settings.airportProxyDNSServer != normalized
-        settings.airportProxyDNSServer = normalized
-        invalidateAirportConfigurationPreview()
-        if isClientMode {
-            Task { await pushRemoteGeneralSettings() }
-            return normalized
-        }
-        PersistenceStore.saveSettings(settings)
-        if changed {
-            try synchronizeAirportSubscriptionDirectRules()
-        }
-        return normalized
-    }
-
     func pushRemoteGeneralSettings() async {
         guard isClientMode else { return }
         var platforms: [String: Bool] = [:]
@@ -424,7 +407,6 @@ final class AppModel {
                 refreshIntervalMinutes: settings.refreshIntervalMinutes,
                 automaticallyPublish: settings.automaticallyPublish,
                 iconSearchRegion: settings.iconSearchRegion,
-                airportProxyDNSServer: settings.airportProxyDNSServer,
                 platforms: platforms
             )
         }

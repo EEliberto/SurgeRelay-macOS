@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Shared navigation chrome for the main and settings windows.
@@ -82,49 +83,424 @@ private struct RelayNavigationButtons: View {
     }
 }
 
-struct ModuleIconView: View {
-    private static let imageCache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 96
-        cache.totalCostLimit = 32 * 1024 * 1024
+enum CrispIconContentMode: String, Sendable {
+    case fill
+    case fit
+}
+
+@MainActor
+enum CrispIconRenderer {
+    private static let renderedCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 256
         return cache
     }()
 
+    private static let decodedSourceCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private static let remoteDataCache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.countLimit = 160
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+
+    static func assetCGImage(named assetName: String) -> CGImage? {
+        let key = "asset:\(assetName)" as NSString
+        if let cached = decodedSourceCache.object(forKey: key) { return cached }
+        guard let nsImage = NSImage(named: assetName),
+              let cgImage = bestCGImage(from: nsImage) else { return nil }
+        decodedSourceCache.setObject(cgImage, forKey: key)
+        return cgImage
+    }
+
+    static func appCGImage() -> CGImage? {
+        let key = "app-icon" as NSString
+        if let cached = decodedSourceCache.object(forKey: key) { return cached }
+        guard let cgImage = bestCGImage(from: NSApplication.shared.applicationIconImage) else { return nil }
+        decodedSourceCache.setObject(cgImage, forKey: key)
+        return cgImage
+    }
+
+    static func cgImage(from data: Data, cacheKey: String? = nil) -> CGImage? {
+        if let cacheKey, let cached = decodedSourceCache.object(forKey: cacheKey as NSString) {
+            return cached
+        }
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            if let cacheKey { decodedSourceCache.setObject(cgImage, forKey: cacheKey as NSString) }
+            return cgImage
+        }
+        guard let nsImage = NSImage(data: data), let cgImage = bestCGImage(from: nsImage) else { return nil }
+        if let cacheKey { decodedSourceCache.setObject(cgImage, forKey: cacheKey as NSString) }
+        return cgImage
+    }
+
+    static func cachedRemoteData(for url: URL) -> Data? {
+        remoteDataCache.object(forKey: url.absoluteString as NSString) as Data?
+    }
+
+    static func loadRemoteData(for url: URL) async -> Data? {
+        let key = url.absoluteString as NSString
+        if let cached = remoteDataCache.object(forKey: key) {
+            return cached as Data
+        }
+        do {
+            var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 20)
+            request.setValue("Surge Relay", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return nil
+            }
+            guard !data.isEmpty, cgImage(from: data, cacheKey: "remote-check:\(url.absoluteString)") != nil else {
+                return nil
+            }
+            remoteDataCache.setObject(data as NSData, forKey: key, cost: data.count)
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    static func renderedCGImage(
+        from source: CGImage,
+        cacheKey: String?,
+        size: CGFloat,
+        scale: CGFloat,
+        isDarkMode: Bool,
+        contentMode: CrispIconContentMode = .fill,
+        cornerRadius: CGFloat = 0,
+        backgroundAlpha: CGFloat = 0,
+        borderAlpha: CGFloat = 0,
+        dimAlpha: CGFloat = 0,
+        opacity: CGFloat = 1
+    ) -> CGImage? {
+        let safeScale = max(scale, 1)
+        let pixelSide = max(Int((size * safeScale).rounded()), 1)
+        let appearanceKey = isDarkMode ? "dark" : "light"
+        let resolvedKey: NSString? = cacheKey.map {
+            "\($0)|px=\(pixelSide)|app=\(appearanceKey)|mode=\(contentMode.rawValue)|cr=\(Int((cornerRadius * 100).rounded()))|bg=\(Int((backgroundAlpha * 100).rounded()))|bd=\(Int((borderAlpha * 100).rounded()))|dim=\(Int((dimAlpha * 100).rounded()))|op=\(Int((opacity * 100).rounded()))" as NSString
+        }
+        if let resolvedKey, let cached = renderedCache.object(forKey: resolvedKey) {
+            return cached
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: pixelSide,
+            height: pixelSide,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        let targetPoints = CGFloat(pixelSide) / safeScale
+        context.scaleBy(x: safeScale, y: safeScale)
+        context.interpolationQuality = .high
+        context.setAllowsAntialiasing(true)
+        context.setShouldAntialias(true)
+
+        let bounds = CGRect(origin: .zero, size: CGSize(width: targetPoints, height: targetPoints))
+        let clipPath: CGPath? = cornerRadius > 0
+            ? Path(roundedRect: bounds, cornerRadius: cornerRadius, style: .continuous).cgPath
+            : nil
+
+        let appearance = NSAppearance(named: isDarkMode ? .darkAqua : .aqua)
+        var borderColor: CGColor = NSColor.separatorColor.withAlphaComponent(borderAlpha).cgColor
+        var backgroundColor: CGColor = NSColor.quaternaryLabelColor.withAlphaComponent(backgroundAlpha).cgColor
+        appearance?.performAsCurrentDrawingAppearance {
+            borderColor = NSColor.separatorColor.withAlphaComponent(borderAlpha).cgColor
+            backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(backgroundAlpha).cgColor
+        }
+
+        context.saveGState()
+        context.setAlpha(opacity)
+        if let clipPath {
+            context.addPath(clipPath)
+            context.clip()
+        }
+
+        if backgroundAlpha > 0 {
+            context.setFillColor(backgroundColor)
+            context.fill(bounds)
+        }
+
+        let srcW = CGFloat(source.width)
+        let srcH = CGFloat(source.height)
+        if srcW > 0, srcH > 0 {
+            let ratio: CGFloat = switch contentMode {
+            case .fill: max(targetPoints / srcW, targetPoints / srcH)
+            case .fit: min(targetPoints / srcW, targetPoints / srcH)
+            }
+            let drawSize = CGSize(width: srcW * ratio, height: srcH * ratio)
+            let drawRect = CGRect(
+                x: (targetPoints - drawSize.width) / 2,
+                y: (targetPoints - drawSize.height) / 2,
+                width: drawSize.width,
+                height: drawSize.height
+            )
+            let preparedSource = progressiveDownsampled(
+                source,
+                targetPixelWidth: max(Int((drawSize.width * safeScale).rounded()), 1),
+                targetPixelHeight: max(Int((drawSize.height * safeScale).rounded()), 1),
+                colorSpace: colorSpace
+            ) ?? source
+            context.draw(preparedSource, in: drawRect)
+        }
+
+        if dimAlpha > 0 {
+            context.setBlendMode(.sourceAtop)
+            context.setFillColor(NSColor.black.withAlphaComponent(dimAlpha).cgColor)
+            context.fill(bounds)
+            context.setBlendMode(.normal)
+        }
+        context.restoreGState()
+
+        if borderAlpha > 0, let clipPath {
+            let strokeWidth: CGFloat = 0.5
+            let insetBounds = bounds.insetBy(dx: strokeWidth / 2, dy: strokeWidth / 2)
+            let insetRadius = max(cornerRadius - strokeWidth / 2, 0)
+            let borderPath = Path(roundedRect: insetBounds, cornerRadius: insetRadius, style: .continuous).cgPath
+            context.saveGState()
+            context.setAlpha(opacity)
+            context.setStrokeColor(borderColor)
+            context.setLineWidth(strokeWidth)
+            context.addPath(borderPath)
+            context.strokePath()
+            context.restoreGState()
+        }
+
+        guard let output = context.makeImage() else { return nil }
+        if let resolvedKey {
+            renderedCache.setObject(output, forKey: resolvedKey)
+        }
+        return output
+    }
+
+    private static func bestCGImage(from nsImage: NSImage) -> CGImage? {
+        var bestImage: CGImage?
+        var bestArea = 0
+        for rep in nsImage.representations {
+            var proposed = NSRect(origin: .zero, size: rep.size)
+            if let cg = rep.cgImage(forProposedRect: &proposed, context: nil, hints: nil) {
+                let area = cg.width * cg.height
+                if area > bestArea {
+                    bestArea = area
+                    bestImage = cg
+                }
+            }
+        }
+        if let bestImage { return bestImage }
+        return nsImage.cgImage(
+            forProposedRect: nil,
+            context: nil,
+            hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)]
+        )
+    }
+
+    private static func progressiveDownsampled(
+        _ source: CGImage,
+        targetPixelWidth: Int,
+        targetPixelHeight: Int,
+        colorSpace: CGColorSpace
+    ) -> CGImage? {
+        var current = source
+        var width = source.width
+        var height = source.height
+        while width / 2 >= max(targetPixelWidth, 1) * 2 && height / 2 >= max(targetPixelHeight, 1) * 2 {
+            let nextW = max(width / 2, 1)
+            let nextH = max(height / 2, 1)
+            guard let stepContext = CGContext(
+                data: nil,
+                width: nextW,
+                height: nextH,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { break }
+            stepContext.interpolationQuality = .high
+            stepContext.setAllowsAntialiasing(true)
+            stepContext.setShouldAntialias(true)
+            stepContext.draw(current, in: CGRect(x: 0, y: 0, width: nextW, height: nextH))
+            guard let nextImage = stepContext.makeImage() else { break }
+            current = nextImage
+            width = nextW
+            height = nextH
+        }
+        return current
+    }
+}
+
+struct CrispCGImageIcon: View {
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+
+    let cgImage: CGImage
+    let cacheKey: String?
+    let size: CGFloat
+    var contentMode: CrispIconContentMode = .fill
+    var cornerRadius: CGFloat = 0
+    var backgroundAlpha: CGFloat = 0
+    var borderAlpha: CGFloat = 0
+    var dimAlpha: CGFloat = 0
+    var opacity: CGFloat = 1
+
+    var body: some View {
+        let scale = max(displayScale, 1)
+        if let rendered = CrispIconRenderer.renderedCGImage(
+            from: cgImage,
+            cacheKey: cacheKey,
+            size: size,
+            scale: scale,
+            isDarkMode: colorScheme == .dark,
+            contentMode: contentMode,
+            cornerRadius: cornerRadius,
+            backgroundAlpha: backgroundAlpha,
+            borderAlpha: borderAlpha,
+            dimAlpha: dimAlpha,
+            opacity: opacity
+        ) {
+            Image(decorative: rendered, scale: scale)
+                .frame(width: size, height: size)
+        } else {
+            Color.clear
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+struct CrispAssetIcon: View {
+    let name: String
+    let size: CGFloat
+    var contentMode: CrispIconContentMode = .fill
+    var cornerRadius: CGFloat = 0
+    var backgroundAlpha: CGFloat = 0
+    var borderAlpha: CGFloat = 0
+    var dimAlpha: CGFloat = 0
+    var opacity: CGFloat = 1
+
+    var body: some View {
+        if let source = CrispIconRenderer.assetCGImage(named: name) {
+            CrispCGImageIcon(
+                cgImage: source,
+                cacheKey: "asset:\(name)",
+                size: size,
+                contentMode: contentMode,
+                cornerRadius: cornerRadius,
+                backgroundAlpha: backgroundAlpha,
+                borderAlpha: borderAlpha,
+                dimAlpha: dimAlpha,
+                opacity: opacity
+            )
+        } else {
+            Color.clear
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+struct CrispAppIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        if let source = CrispIconRenderer.appCGImage() {
+            CrispCGImageIcon(
+                cgImage: source,
+                cacheKey: "app-icon",
+                size: size,
+                contentMode: .fit
+            )
+        } else {
+            Color.clear
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+struct CrispRemoteIcon<Placeholder: View>: View {
+    let url: URL
+    let size: CGFloat
+    var contentMode: CrispIconContentMode = .fill
+    var cornerRadius: CGFloat = 0
+    var backgroundAlpha: CGFloat = 0
+    var borderAlpha: CGFloat = 0
+    var dimAlpha: CGFloat = 0
+    var opacity: CGFloat = 1
+    @ViewBuilder var placeholder: (_ isLoading: Bool) -> Placeholder
+
+    @State private var loaded: (url: URL, data: Data?)?
+
+    var body: some View {
+        let data: Data? = if let cached = CrispIconRenderer.cachedRemoteData(for: url) {
+            cached
+        } else if let loaded, loaded.url == url {
+            loaded.data
+        } else {
+            nil
+        }
+        let isLoading = data == nil && !(loaded?.url == url && loaded?.data == nil)
+
+        Group {
+            if let data,
+               let source = CrispIconRenderer.cgImage(from: data, cacheKey: "remote:\(url.absoluteString)") {
+                CrispCGImageIcon(
+                    cgImage: source,
+                    cacheKey: "remote:\(url.absoluteString)",
+                    size: size,
+                    contentMode: contentMode,
+                    cornerRadius: cornerRadius,
+                    backgroundAlpha: backgroundAlpha,
+                    borderAlpha: borderAlpha,
+                    dimAlpha: dimAlpha,
+                    opacity: opacity
+                )
+            } else {
+                placeholder(isLoading)
+            }
+        }
+        .task(id: url) {
+            if CrispIconRenderer.cachedRemoteData(for: url) != nil {
+                return
+            }
+            let fetched = await CrispIconRenderer.loadRemoteData(for: url)
+            if !Task.isCancelled {
+                loaded = (url, fetched)
+            }
+        }
+    }
+}
+
+struct ModuleIconView: View {
     let module: RelayModule
     var size: CGFloat = 28
+
+    private var iconCornerRadius: CGFloat {
+        size * Self.cornerRadiusRatio
+    }
 
     var body: some View {
         Group {
             if let iconURL = module.customIconURL.flatMap(URL.init(string:)) {
-                AsyncImage(url: iconURL) { phase in
-                    switch phase {
-                    case .empty:
-                        placeholder
-                            .overlay { ProgressView().controlSize(.mini) }
-                    case let .success(image):
-                        moduleImage(image)
-                    case .failure:
-                        placeholder
-                    @unknown default:
-                        placeholder
-                    }
-                }
-            } else if let image = cachedImage {
-                moduleImage(Image(nsImage: image))
+                remoteModuleIcon(url: iconURL)
+            } else if let cached = cachedModuleImage {
+                CrispCGImageIcon(
+                    cgImage: cached.image,
+                    cacheKey: cached.cacheKey,
+                    size: size,
+                    contentMode: .fill,
+                    cornerRadius: iconCornerRadius,
+                    backgroundAlpha: 0.35,
+                    borderAlpha: 0.45
+                )
             } else if let iconURL = module.iconURL.flatMap(URL.init(string:)) {
-                AsyncImage(url: iconURL) { phase in
-                    switch phase {
-                    case .empty:
-                        placeholder
-                            .overlay { ProgressView().controlSize(.mini) }
-                    case let .success(image):
-                        moduleImage(image)
-                    case .failure:
-                        placeholder
-                    @unknown default:
-                        placeholder
-                    }
-                }
+                remoteModuleIcon(url: iconURL)
             } else {
                 placeholder
             }
@@ -133,29 +509,34 @@ struct ModuleIconView: View {
         .accessibilityHidden(true)
     }
 
-    private var cachedImage: NSImage? {
-        let url = ModuleIconStore.cachedURL(for: module.id)
-        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
-              let modifiedAt = values.contentModificationDate,
-              let data = try? Data(contentsOf: url) else { return nil }
-        let key = "\(module.id.uuidString)-\(modifiedAt.timeIntervalSince1970)" as NSString
-        if let cached = Self.imageCache.object(forKey: key) { return cached }
-        guard let image = NSImage(data: data) else { return nil }
-        Self.imageCache.setObject(image, forKey: key, cost: values.fileSize ?? data.count)
-        return image
+    private func remoteModuleIcon(url: URL) -> some View {
+        CrispRemoteIcon(
+            url: url,
+            size: size,
+            contentMode: .fill,
+            cornerRadius: iconCornerRadius,
+            backgroundAlpha: 0.35,
+            borderAlpha: 0.45
+        ) { isLoading in
+            if isLoading {
+                placeholder
+                    .overlay { ProgressView().controlSize(.mini) }
+            } else {
+                placeholder
+            }
+        }
     }
 
-    private func moduleImage(_ image: Image) -> some View {
-        image
-            .resizable()
-            .scaledToFill()
-            .frame(width: size, height: size)
-            .background(.quaternary.opacity(0.35), in: iconShape)
-            .clipShape(iconShape)
-            .overlay {
-                iconShape
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-            }
+    private var cachedModuleImage: (image: CGImage, cacheKey: String)? {
+        let url = ModuleIconStore.cachedURL(for: module.id)
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey]),
+              let modifiedAt = values.contentModificationDate else { return nil }
+        let cacheKey = "module-file:\(module.id.uuidString)-\(modifiedAt.timeIntervalSince1970)"
+        if let data = try? Data(contentsOf: url),
+           let cgImage = CrispIconRenderer.cgImage(from: data, cacheKey: cacheKey) {
+            return (cgImage, cacheKey)
+        }
+        return nil
     }
 
     private var placeholder: some View {

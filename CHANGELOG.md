@@ -2,13 +2,15 @@
 
 感谢你使用 Surge Relay！
 
-本次 261225 更新重点优化了机场订阅拉取协议兼容、节点 DNS 调度与真实 IP 同步体验，此次更新带来了以下改进：
+本次 261225 更新重点优化了机场订阅拉取协议兼容、节点域名调度及 Retina 图标渲染清晰度，此次更新带来了以下改进：
 
 1. 调整机场订阅默认请求标识为 `Surge/3500`：拉取同时区分新旧客户端协议的订阅时，默认即可获取 `AnyTLS` 等新版 Surge 原生节点配置（同时兼容 HTTP 重定向场景）。
 
-2. 新增「节点解析专用 DoH」设置（通用设置 -> 机场节点解析，支持留空或填写如 `https://doh.pub/dns-query`，同步支持 Web 管理与 Surge Ponte 客户端）：机场自带私人加密 DNS 时始终优先使用机场配置；其余未提供私人 DoH 的机场，若填写了专用 DoH，会自动按此 DoH 解析并保留其相关 `[Host]` 容灾别名（如 `aws-agent.com = apt-agent.dev, server:https://doh.pub/dns-query`），同时持续过滤通用站点、局域网模板与低效公共 DNS 冗余列表；若留空则交给本机 DNS 与直连策略处理，避免公共 DNS 卡顿。
+2. 新增 `[General] always-real-ip`、机场 `[Host]` 专用 DoH 与 `[Rule] DIRECT` 一体化自动托管：
+   - 仅当机场提供自有私人加密 DNS（或静态 IP / 自定义非公共 `server:`）时，自动按 Surge 原生 `别名, server:<DoH>` 写入目标配置的 `# >>> Surge Relay 机场主机映射` 区块，自动跳过通用站点、局域网模板与低效公共 DNS 冗余条目；
+   - 自动在 `[General]` 维护 `# >>> Surge Relay 机场真实IP:` 与 `always-real-ip = %APPEND% ...`，并将机场订阅、节点域名、`[Host]` 容灾别名目标与私人 DoH 域名一并加入直连规则（完整保留你原有的 `always-real-ip` 条目如 `*.pub.3gppnetwork.org`），防止经过上游 Surge 网关时拿到 Fake-IP 或触发二次代理。
 
-3. 新增 `[General] always-real-ip` 与 `[Host]` / `[Rule] DIRECT` 一体化自动托管：写入或同步机场配置时，自动将机场订阅域名、节点域名、`[Host]` 容灾别名目标与专用 DoH 域名纳入 `# >>> Surge Relay 机场真实IP:`（完整保留 `%APPEND%` 与已有条目如 `*.pub.3gppnetwork.org`）及直连规则，彻底避免经由上游 Surge 网关时拿到 Fake-IP 或触发二次代理；机场轮换或删除时可自动清理旧条目。
+3. 优化全局图标 Retina 高清渲染：新增 CoreGraphics 高质量渐进重采样渲染器（`CGContext` + `interpolationQuality = .high`），按当前屏幕 `displayScale` 预采样至 1:1 物理像素（如 2x 屏 28pt → 56×56px），将连续圆角裁剪、边框、选中压暗与透明度全部合入单次位图绘制，移除 SwiftUI 运行时 `.clipShape` / `.shadow` / `.brightness` 等离屏滤镜与 `AsyncImage` 二次模糊缩放，彻底解决侧边栏、配置页与图标选择器中位图发虚的问题。
 
 4. 优化幂等更新与防重复写入：机场 `always-real-ip`、主机映射、直连规则、外部 `.proxies` 策略文件及订阅缓存均改为仅在内容实际变化时写入磁盘，避免对 iCloud Drive 产生多余写入和无效同步。
 

@@ -251,7 +251,6 @@ struct RemoteManagementClient: Sendable {
         refreshIntervalMinutes: Int,
         automaticallyPublish: Bool,
         iconSearchRegion: String,
-        airportProxyDNSServer: String,
         platforms: [String: Bool]
     ) async throws {
         _ = try await sendJSON(
@@ -262,7 +261,6 @@ struct RemoteManagementClient: Sendable {
                 launchAtLogin: nil,
                 automaticallyPublish: automaticallyPublish,
                 iconSearchRegion: iconSearchRegion,
-                airportProxyDNSServer: airportProxyDNSServer,
                 platforms: platforms
             )
         )
@@ -546,7 +544,6 @@ struct RemoteSettingsPayload: Codable, Sendable {
     var launchAtLogin: Bool
     var automaticallyPublish: Bool
     var iconSearchRegion: String
-    var airportProxyDNSServer: String?
     var webServerEnabled: Bool
     var webServerPort: Int
     var webServerState: String
@@ -674,7 +671,6 @@ struct RemoteGeneralSettingsMutation: Codable, Sendable {
     var launchAtLogin: Bool?
     var automaticallyPublish: Bool?
     var iconSearchRegion: String?
-    var airportProxyDNSServer: String?
     var platforms: [String: Bool]?
 }
 

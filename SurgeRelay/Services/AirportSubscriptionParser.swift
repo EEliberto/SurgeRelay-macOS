@@ -41,22 +41,9 @@ enum AirportSubscriptionParser {
         return text
     }
 
-    static func hostMappings(
-        from data: Data,
-        subscription: AirportSubscription? = nil,
-        fallbackDNSServers: [String] = []
-    ) -> [AirportHostMapping] {
+    static func hostMappings(from data: Data, subscription: AirportSubscription? = nil) -> [AirportHostMapping] {
         guard let text = decodedProfileText(from: data) else { return [] }
         let lines = text.components(separatedBy: .newlines)
-
-        var normalizedFallbackServers: [String] = []
-        var seenFallbackServers = Set<String>()
-        for raw in fallbackDNSServers {
-            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !token.isEmpty,
-                  seenFallbackServers.insert(token.lowercased()).inserted else { continue }
-            normalizedFallbackServers.append(token)
-        }
 
         func sectionSlice(named sectionName: String) -> ArraySlice<String>? {
             guard let header = lines.firstIndex(where: {
@@ -94,7 +81,7 @@ enum AirportSubscriptionParser {
             }
         }
 
-        let hostLines = sectionSlice(named: "Host") ?? []
+        guard let hostLines = sectionSlice(named: "Host") else { return [] }
         var seenKeys = Set<String>()
         let parsedMappings = hostLines.compactMap { line -> AirportHostMapping? in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,18 +99,14 @@ enum AirportSubscriptionParser {
                 encryptedDNSServers: encryptedDNSServers
             )
         }
+        guard !parsedMappings.isEmpty else { return [] }
 
         var relevantHosts = Set<String>()
-        var proxyServerHosts: [String] = []
-        var seenProxyHosts = Set<String>()
         if let proxyEntries = try? proxyEntries(from: data) {
             for entry in proxyEntries {
                 if let host = AirportSubscriptionDirectRules.proxyServerHost(from: entry.definition),
                    let normalized = normalizedHostname(host) {
                     relevantHosts.insert(normalized)
-                    if seenProxyHosts.insert(normalized).inserted {
-                        proxyServerHosts.append(normalized)
-                    }
                 }
             }
         }
@@ -163,98 +146,36 @@ enum AirportSubscriptionParser {
             if !added { break }
         }
 
-        var resolvedMappings = parsedMappings.compactMap { mapping -> AirportHostMapping? in
+        return parsedMappings.filter { mapping in
             guard hostKeyMatchesRelevantHosts(mapping.hostKey, relevantHosts: relevantHosts) else {
-                return nil
+                return false
             }
-            return resolvedHostMapping(mapping, fallbackDNSServers: normalizedFallbackServers)
+            return shouldSyncHostMapping(mapping)
         }
-
-        // When an airport provides neither private DoH nor a [Host] entry for a
-        // proxy server domain, bind unmapped proxy hosts to the user's fallback DoH.
-        if encryptedDNSServers.isEmpty, !normalizedFallbackServers.isEmpty {
-            let fallbackList = normalizedFallbackServers.joined(separator: ", ")
-            for proxyHost in proxyServerHosts {
-                let proxyHostSet: Set<String> = [proxyHost]
-                let hasResolved = resolvedMappings.contains {
-                    hostKeyMatchesRelevantHosts($0.hostKey, relevantHosts: proxyHostSet)
-                }
-                let hasScript = parsedMappings.contains { mapping in
-                    hostKeyMatchesRelevantHosts(mapping.hostKey, relevantHosts: proxyHostSet)
-                        && commaSeparatedTokens(in: mapping.value).contains {
-                            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("script:")
-                        }
-                }
-                guard !hasResolved, !hasScript else { continue }
-                resolvedMappings.append(
-                    AirportHostMapping(
-                        hostKey: proxyHost,
-                        value: "server:\(fallbackList)",
-                        encryptedDNSServers: normalizedFallbackServers
-                    )
-                )
-            }
-        }
-
-        return resolvedMappings
     }
 
-    private static func resolvedHostMapping(
-        _ mapping: AirportHostMapping,
-        fallbackDNSServers: [String]
-    ) -> AirportHostMapping? {
+    private static func shouldSyncHostMapping(_ mapping: AirportHostMapping) -> Bool {
         if !mapping.encryptedDNSServers.isEmpty {
-            return mapping
+            return true
         }
         let tokens = commaSeparatedTokens(in: mapping.value)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        guard !tokens.isEmpty else { return nil }
+        guard !tokens.isEmpty else { return false }
         if tokens.allSatisfy(AirportSubscriptionDirectRules.isIPAddress) {
-            return mapping
+            return true
         }
-        if let serverIndex = tokens.firstIndex(where: { $0.lowercased().hasPrefix("server:") }) {
-            let firstServer = String(tokens[serverIndex].dropFirst("server:".count))
-            var serverTokens = [firstServer]
-            if serverIndex + 1 < tokens.count {
-                serverTokens.append(contentsOf: tokens[(serverIndex + 1)...])
-            }
-            let servers = serverTokens
+        for token in tokens where token.lowercased().hasPrefix("server:") {
+            let serverList = String(token.dropFirst("server:".count))
+            let servers = commaSeparatedTokens(in: serverList)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
-            let hasPrivateServer = servers.contains { server in
-                let lower = server.lowercased()
-                guard lower != "system" else { return false }
+            return servers.contains { server in
                 let normalized = server.contains("://") ? server : "https://\(server)"
                 return !isGenericPublicDNSServer(normalized)
             }
-            if hasPrivateServer {
-                return mapping
-            }
-            guard !fallbackDNSServers.isEmpty else { return nil }
-            let preservedPrefix = tokens[..<serverIndex].joined(separator: ", ")
-            if preservedPrefix.isEmpty {
-                return AirportHostMapping(
-                    hostKey: mapping.hostKey,
-                    value: "server:\(fallbackDNSServers.joined(separator: ", "))",
-                    encryptedDNSServers: fallbackDNSServers
-                )
-            }
-            return AirportHostMapping(
-                hostKey: mapping.hostKey,
-                value: preservedPrefix,
-                encryptedDNSServers: fallbackDNSServers
-            )
         }
-        if tokens.contains(where: { $0.lowercased().hasPrefix("script:") }) {
-            return nil
-        }
-        guard !fallbackDNSServers.isEmpty else { return nil }
-        return AirportHostMapping(
-            hostKey: mapping.hostKey,
-            value: mapping.value,
-            encryptedDNSServers: fallbackDNSServers
-        )
+        return false
     }
 
     private static func isGenericPublicDNSServer(_ server: String) -> Bool {

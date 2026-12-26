@@ -601,10 +601,7 @@ private struct AirportSubscriptionSummaryRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image("AirportSubscriptionIcon")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 28, height: 28)
+            CrispAssetIcon(name: "AirportSubscriptionIcon", size: 28, contentMode: .fit)
             VStack(alignment: .leading, spacing: 3) {
                 Text("订阅汇总")
                     .fontWeight(.semibold)
@@ -624,15 +621,13 @@ private struct CombinedModuleRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            Image(platform.summaryIconAssetName)
-                .resizable()
-                .scaledToFill()
-            .frame(width: 28, height: 28)
-            .clipShape(summaryIconShape)
-            .overlay {
-                summaryIconShape
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-            }
+            CrispAssetIcon(
+                name: platform.summaryIconAssetName,
+                size: 28,
+                cornerRadius: 28 * ModuleIconView.cornerRadiusRatio,
+                backgroundAlpha: 0.35,
+                borderAlpha: 0.45
+            )
             VStack(alignment: .leading, spacing: 3) {
                 Text("Surge Relay 汇总 (\(platform.summaryDisplayName))")
                     .fontWeight(.semibold)
@@ -646,10 +641,6 @@ private struct CombinedModuleRow: View {
             Spacer(minLength: 4)
         }
         .padding(.vertical, 4)
-    }
-
-    private var summaryIconShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 28 * ModuleIconView.cornerRadiusRatio, style: .continuous)
     }
 
 }
@@ -667,14 +658,12 @@ private struct CombinedModuleDetailView: View {
         Form {
             Section {
                 HStack(spacing: 16) {
-                    Image(platform.summaryIconAssetName)
-                        .resizable()
-                        .scaledToFill()
-                    .frame(width: 54, height: 54)
-                    .clipShape(RoundedRectangle(cornerRadius: 54 * ModuleIconView.cornerRadiusRatio, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 54 * ModuleIconView.cornerRadiusRatio, style: .continuous)
-                            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
+                    CrispAssetIcon(
+                        name: platform.summaryIconAssetName,
+                        size: 54,
+                        cornerRadius: 54 * ModuleIconView.cornerRadiusRatio,
+                        backgroundAlpha: 0.35,
+                        borderAlpha: 0.45
                     )
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Surge Relay 汇总 (\(platform.summaryDisplayName))")
@@ -706,12 +695,7 @@ private struct CombinedModuleDetailView: View {
             if model.settings.storageMode == .local {
                 Section("iCloud 云盘") {
                     HStack(spacing: 14) {
-                        Image("iCloudIcon")
-                            .resizable()
-                            .interpolation(.high)
-                            .antialiased(true)
-                            .scaledToFit()
-                            .frame(width: 44, height: 44)
+                        CrispAssetIcon(name: "iCloudIcon", size: 44, contentMode: .fit)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("通过 iCloud 保持 Surge Relay 同步")
                                 .font(.body.weight(.medium))
@@ -726,12 +710,7 @@ private struct CombinedModuleDetailView: View {
                 Section("GitHub 私有仓库") {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 14) {
-                            Image("GitHubIcon")
-                                .resizable()
-                                .interpolation(.high)
-                                .antialiased(true)
-                                .scaledToFit()
-                                .frame(width: 44, height: 44)
+                            CrispAssetIcon(name: "GitHubIcon", size: 44, contentMode: .fit)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("通过 GitHub 保持 Surge Relay 同步")
                                     .font(.body.weight(.medium))
@@ -901,12 +880,7 @@ private struct ModuleDetailView: View {
                 if model.settings.storageMode == .local {
                     Section("iCloud 云盘") {
                         HStack(spacing: 14) {
-                            Image("iCloudIcon")
-                                .resizable()
-                                .interpolation(.high)
-                                .antialiased(true)
-                                .scaledToFit()
-                                .frame(width: 44, height: 44)
+                            CrispAssetIcon(name: "iCloudIcon", size: 44, contentMode: .fit)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("输出独立模块至 iCloud 云盘")
                                     .font(.body.weight(.medium))
@@ -1007,12 +981,7 @@ private struct ModuleDetailView: View {
                     Section("GitHub 私有仓库") {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 14) {
-                                Image("GitHubIcon")
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .antialiased(true)
-                                    .scaledToFit()
-                                    .frame(width: 44, height: 44)
+                                CrispAssetIcon(name: "GitHubIcon", size: 44, contentMode: .fit)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("通过 GitHub 同步独立模块")
                                         .font(.body.weight(.medium))
@@ -1426,27 +1395,21 @@ struct IconEditorView: View {
         Group {
             if let urlString = (hasPendingIconSelection ? pendingIconURL : currentCustomIconURL),
                let url = URL(string: urlString) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        Image(systemName: "shippingbox")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
-                    }
+                CrispRemoteIcon(
+                    url: url,
+                    size: 48,
+                    contentMode: .fill,
+                    cornerRadius: 12,
+                    backgroundAlpha: 0.25,
+                    borderAlpha: 0.45
+                ) { _ in
+                    iconBoxPlaceholder
                 }
             } else {
                 defaultIconPreview
             }
         }
         .frame(width: 48, height: 48)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
-        }
     }
 
     @ViewBuilder
@@ -1456,25 +1419,41 @@ struct IconEditorView: View {
             if let module = model.modules.first(where: { $0.id == id }),
                let iconURL = module.iconURL,
                let url = URL(string: iconURL) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "shippingbox")
-                            .font(.title2)
-                            .foregroundStyle(.secondary)
-                    }
+                CrispRemoteIcon(
+                    url: url,
+                    size: 48,
+                    contentMode: .fill,
+                    cornerRadius: 12,
+                    backgroundAlpha: 0.25,
+                    borderAlpha: 0.45
+                ) { _ in
+                    iconBoxPlaceholder
                 }
             } else {
-                Image(systemName: "shippingbox")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
+                iconBoxPlaceholder
             }
         case let .platform(platformID):
-            Image(RelayPlatform(rawValue: platformID)?.summaryIconAssetName ?? "SummaryIOSIcon")
-                .resizable()
-                .scaledToFit()
+            CrispAssetIcon(
+                name: RelayPlatform(rawValue: platformID)?.summaryIconAssetName ?? "SummaryIOSIcon",
+                size: 48,
+                contentMode: .fit,
+                cornerRadius: 12,
+                backgroundAlpha: 0.25,
+                borderAlpha: 0.45
+            )
         }
+    }
+
+    private var iconBoxPlaceholder: some View {
+        Image(systemName: "shippingbox")
+            .font(.title2)
+            .foregroundStyle(.secondary)
+            .frame(width: 48, height: 48)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
+            }
     }
 
     private let iconGridColumns = [
@@ -1621,19 +1600,23 @@ struct IconEditorView: View {
 
         var body: some View {
             ZStack {
-                AsyncImage(url: URL(string: result.url)) { phase in
-                    if let image = phase.image {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                if let url = URL(string: result.url) {
+                    CrispRemoteIcon(
+                        url: url,
+                        size: 48,
+                        contentMode: .fill,
+                        cornerRadius: 11,
+                        dimAlpha: isSelected ? 0.32 : 0
+                    ) { _ in
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .fill(.quaternary)
+                            .frame(width: 48, height: 48)
                     }
+                } else {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(.quaternary)
+                        .frame(width: 48, height: 48)
                 }
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .brightness(isSelected ? -0.32 : 0)
 
                 if isSelected {
                     Image(systemName: "checkmark")
@@ -1641,8 +1624,6 @@ struct IconEditorView: View {
                         .foregroundStyle(.white)
                 }
             }
-            .frame(width: 48, height: 48)
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             .frame(width: 54, height: 54)
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }

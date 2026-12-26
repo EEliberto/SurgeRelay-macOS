@@ -41,8 +41,6 @@ struct SettingsView: View {
     @State private var backStack: [SettingsPane] = []
     @State private var forwardStack: [SettingsPane] = []
     @State private var isHistoryNavigation = false
-    @State private var proxyDNSServerInput = ""
-    @State private var proxyDNSServerError: String?
 
     private enum ConnectionResult {
         case success(String)
@@ -213,10 +211,7 @@ struct SettingsView: View {
         Form {
             Section("配置目录") {
                 HStack(alignment: .center, spacing: 12) {
-                    Image("SurgeDirectoryIcon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 48, height: 48)
+                    CrispAssetIcon(name: "SurgeDirectoryIcon", size: 48, contentMode: .fit)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Surge 目录")
@@ -274,46 +269,6 @@ struct SettingsView: View {
                 ))
             }
 
-            Section {
-                RelayInputRow(title: "节点解析专用 DoH", inputWidth: 280) {
-                    TextField("可留空，或填如 https://doh.pub/dns-query", text: $proxyDNSServerInput)
-                        .onSubmit { saveProxyDNSServer() }
-                }
-                HStack(spacing: 10) {
-                    if !proxyDNSServerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Button("清空") {
-                            proxyDNSServerInput = ""
-                            saveProxyDNSServer()
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                    } else {
-                        Button("填入 doh.pub") {
-                            proxyDNSServerInput = "https://doh.pub/dns-query"
-                            saveProxyDNSServer()
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    Spacer()
-                    Button("应用") {
-                        saveProxyDNSServer()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isProxyDNSServerUnchanged && proxyDNSServerError == nil)
-                }
-                if let proxyDNSServerError {
-                    Text(proxyDNSServerError)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            } header: {
-                Text("机场节点解析")
-            } footer: {
-                Text("类似 Mihomo 的 proxy-server-nameserver。机场自带私人 DoH 时优先使用机场的；其余机场仅在填写后按此 DoH 解析并保留其 [Host] 容灾别名。写入或同步配置时会自动一并更新 [General] always-real-ip 与 [Rule] DIRECT。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("汇总平台") {
                 ForEach(RelayPlatform.allCases) { platform in
                     Toggle("生成 Surge Relay 汇总 (\(platform.summaryDisplayName))", isOn: Binding(
@@ -326,29 +281,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            proxyDNSServerInput = model.settings.airportProxyDNSServer
-            proxyDNSServerError = nil
-        }
-        .onChange(of: model.settings.airportProxyDNSServer) { _, updated in
-            if proxyDNSServerInput != updated {
-                proxyDNSServerInput = updated
-            }
-        }
-    }
-
-    private var isProxyDNSServerUnchanged: Bool {
-        proxyDNSServerInput.trimmingCharacters(in: .whitespacesAndNewlines) == model.settings.airportProxyDNSServer
-    }
-
-    private func saveProxyDNSServer() {
-        proxyDNSServerError = nil
-        do {
-            let normalized = try model.updateAirportProxyDNSServer(proxyDNSServerInput)
-            proxyDNSServerInput = normalized
-        } catch {
-            proxyDNSServerError = error.localizedDescription
-        }
     }
 
     private var webSettings: some View {
@@ -767,12 +699,7 @@ struct SettingsView: View {
         detail: String
     ) -> some View {
         HStack(spacing: 14) {
-            Image(assetName)
-                .resizable()
-                .interpolation(.high)
-                .antialiased(true)
-                .scaledToFit()
-                .frame(width: 48, height: 48)
+            CrispAssetIcon(name: assetName, size: 48, contentMode: .fit)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -831,12 +758,7 @@ struct SettingsView: View {
         Form {
             Section {
                 VStack(spacing: 10) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
-                        .scaledToFit()
-                        .frame(width: 76, height: 76)
+                    CrispAppIcon(size: 76)
 
                     VStack(spacing: 3) {
                         Text("Surge Relay")
@@ -890,13 +812,7 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 switch image {
                 case let .asset(name):
-                    Image(name)
-                        .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
-                        .scaledToFill()
-                        .frame(width: 38, height: 38)
-                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    CrispAssetIcon(name: name, size: 38, cornerRadius: 9)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {

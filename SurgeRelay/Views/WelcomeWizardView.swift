@@ -90,11 +90,7 @@ struct WelcomeWizardView: View {
 
     private var hero: some View {
         VStack(spacing: 11) {
-            Image(nsImage: NSApplication.shared.applicationIconImage)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 76, height: 76)
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 5)
+            CrispAppIcon(size: 76)
 
             VStack(spacing: 6) {
                 Text("欢迎使用 Surge Relay")
@@ -270,12 +266,7 @@ struct WelcomeWizardView: View {
                 githubConfiguration
             } else if selectedStorageMode == .local {
                 HStack(alignment: .top, spacing: 16) {
-                    Image("iCloudIcon")
-                        .resizable()
-                        .interpolation(.high)
-                        .antialiased(true)
-                        .scaledToFit()
-                        .frame(width: 48, height: 48)
+                    CrispAssetIcon(name: "iCloudIcon", size: 48, contentMode: .fit)
 
                     VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
@@ -324,12 +315,7 @@ struct WelcomeWizardView: View {
             selectStorageMode(mode)
         } label: {
             HStack(spacing: 13) {
-                Image(assetName)
-                    .resizable()
-                    .interpolation(.high)
-                    .antialiased(true)
-                    .scaledToFit()
-                    .frame(width: 48, height: 48)
+                CrispAssetIcon(name: assetName, size: 48, contentMode: .fit)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline)
                     Text(detail)

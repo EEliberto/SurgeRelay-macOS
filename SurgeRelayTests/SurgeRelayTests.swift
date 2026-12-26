@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 @testable import SurgeRelay
 
@@ -698,6 +699,50 @@ final class SurgeRelayTests: XCTestCase {
         XCTAssertEqual(AppModel.cleanSearchQuery("YouTube净化"), "YouTube")
         XCTAssertEqual(AppModel.cleanSearchQuery("WeChat (Clean)"), "WeChat")
         XCTAssertEqual(AppModel.cleanSearchQuery("抖音 净化版"), "抖音 版")
+    }
+
+    @MainActor
+    func testCrispIconRendererProducesExactPixelDimensions() throws {
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let srcContext = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 1024,
+            height: 1024,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        srcContext.setFillColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        srcContext.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        let source = try XCTUnwrap(srcContext.makeImage())
+
+        let rendered2x = try XCTUnwrap(CrispIconRenderer.renderedCGImage(
+            from: source,
+            cacheKey: "test-icon",
+            size: 28,
+            scale: 2,
+            isDarkMode: false,
+            contentMode: .fill,
+            cornerRadius: 28 * ModuleIconView.cornerRadiusRatio,
+            backgroundAlpha: 0.35,
+            borderAlpha: 0.45
+        ))
+        XCTAssertEqual(rendered2x.width, 56)
+        XCTAssertEqual(rendered2x.height, 56)
+
+        let dimmed = try XCTUnwrap(CrispIconRenderer.renderedCGImage(
+            from: source,
+            cacheKey: "test-icon-dimmed",
+            size: 48,
+            scale: 2,
+            isDarkMode: true,
+            contentMode: .fill,
+            cornerRadius: 11,
+            dimAlpha: 0.32
+        ))
+        XCTAssertEqual(dimmed.width, 96)
+        XCTAssertEqual(dimmed.height, 96)
     }
 }
 
