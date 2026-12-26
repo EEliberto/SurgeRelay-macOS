@@ -309,11 +309,6 @@ extension AppModel {
         if let airportConfigurationPreviewCache { return airportConfigurationPreviewCache }
         let cachedEntries = cachedAirportProxyEntries()
         let cachedHosts = cachedAirportHostMappings()
-        let realIPPreview = AirportSubscriptionAlwaysRealIP.previewLine(
-            for: airportSubscriptions,
-            proxyEntries: cachedEntries,
-            hostMappings: cachedHosts
-        ).map { "\n\n[General]\n" + $0 } ?? ""
         let hostBlock = AirportSubscriptionHostRules.block(for: cachedHosts)
         let hostPreview = hostBlock.isEmpty ? "" : "\n\n[Host]\n" + hostBlock
         let directPreview = AirportSubscriptionDirectRules.rules(
@@ -326,7 +321,7 @@ extension AppModel {
             hostMappings: cachedHosts
         )
         let preview = (try? generatedAirportConfiguration().preview)
-            ?? ("请先刷新所有已启用机场，以生成外部策略文件与 [Proxy Group] 预览。" + realIPPreview + hostPreview + directPreview)
+            ?? ("请先刷新所有已启用机场，以生成外部策略文件与 [Proxy Group] 预览。" + hostPreview + directPreview)
         airportConfigurationPreviewCache = preview
         return preview
     }
@@ -352,8 +347,8 @@ extension AppModel {
 
         let cachedEntries = cachedAirportProxyEntries()
         let cachedHosts = cachedAirportHostMappings()
-        updated = try AirportSubscriptionAlwaysRealIP.updating(
-            updated,
+        updated = AirportSubscriptionAlwaysRealIP.cleaningManagedEntries(
+            in: updated,
             subscriptions: airportSubscriptions,
             proxyEntries: cachedEntries,
             hostMappings: cachedHosts
@@ -383,8 +378,8 @@ extension AppModel {
         for target in surgeConfigurationTargets where target.isEnabled {
             do {
                 let original = try String(contentsOf: target.url, encoding: .utf8)
-                var updated = try AirportSubscriptionAlwaysRealIP.updating(
-                    original,
+                var updated = AirportSubscriptionAlwaysRealIP.cleaningManagedEntries(
+                    in: original,
                     subscriptions: airportSubscriptions,
                     proxyEntries: entries,
                     hostMappings: hostMappings
@@ -561,11 +556,6 @@ extension AppModel {
         let groupBlock = groupLines.joined(separator: "\n")
         let cachedEntries = cachedAirportProxyEntries()
         let cachedHosts = cachedAirportHostMappings()
-        let realIPPreviewLine = AirportSubscriptionAlwaysRealIP.previewLine(
-            for: airportSubscriptions,
-            proxyEntries: cachedEntries,
-            hostMappings: cachedHosts
-        )
         let hostBlock = AirportSubscriptionHostRules.block(for: cachedHosts)
         let directBlock = AirportSubscriptionDirectRules.block(
             for: airportSubscriptions,
@@ -577,9 +567,6 @@ extension AppModel {
             "# 外部策略文件\n\(externalPreview)",
             "[Proxy Group]\n\(groupBlock)",
         ]
-        if let realIPPreviewLine {
-            previewSections.append("[General]\n\(realIPPreviewLine)")
-        }
         if !hostBlock.isEmpty {
             previewSections.append("[Host]\n\(hostBlock)")
         }
