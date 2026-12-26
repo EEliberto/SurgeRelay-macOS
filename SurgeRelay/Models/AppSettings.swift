@@ -184,6 +184,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         RelayPlatform.visionos.rawValue: PlatformSettings(isEnabled: false)
     ]
     var iconSearchRegion: String = "cn"
+    var airportProxyDNSServer: String = ""
 
     init() {}
 
@@ -212,6 +213,7 @@ struct AppSettings: Codable, Equatable, Sendable {
             RelayPlatform.visionos.rawValue: PlatformSettings(isEnabled: false)
         ]
         iconSearchRegion = try container.decodeIfPresent(String.self, forKey: .iconSearchRegion) ?? "cn"
+        airportProxyDNSServer = try container.decodeIfPresent(String.self, forKey: .airportProxyDNSServer) ?? ""
     }
 
     var enabledPlatforms: [RelayPlatform] {
@@ -302,6 +304,63 @@ struct AppSettings: Codable, Equatable, Sendable {
         }
         return URL(filePath: directory, directoryHint: .isDirectory)
             .appending(path: platFileName)
+    }
+
+    static func validatedProxyDNSServers(from raw: String) throws -> [String] {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let rawTokens = trimmed
+            .replacingOccurrences(of: "，", with: ",")
+            .components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !rawTokens.isEmpty else { return [] }
+
+        let supportedSchemes = ["https", "h3", "quic", "tls", "sdns", "tcp"]
+        var normalized: [String] = []
+        var seen = Set<String>()
+        for rawToken in rawTokens {
+            var token = rawToken
+            if token.lowercased().hasPrefix("server:") {
+                token = String(token.dropFirst("server:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !token.isEmpty,
+                  !token.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains),
+                  !token.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw RelayError.invalidOutput("节点解析专用 DoH 格式无效：\(rawToken)")
+            }
+            let finalValue: String
+            if AirportSubscriptionDirectRules.isIPAddress(token) {
+                finalValue = token
+            } else {
+                let candidate = token.contains("://") ? token : "https://\(token)"
+                guard var components = URLComponents(string: candidate),
+                      let scheme = components.scheme?.lowercased(),
+                      supportedSchemes.contains(scheme) else {
+                    throw RelayError.invalidOutput("节点解析专用 DoH 仅支持 https://、h3://、quic://、tls:// 或 IP 地址：\(rawToken)")
+                }
+                if scheme != "sdns" {
+                    guard let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !host.isEmpty else {
+                        throw RelayError.invalidOutput("节点解析专用 DoH 缺少有效主机名：\(rawToken)")
+                    }
+                }
+                components.scheme = scheme
+                finalValue = components.string ?? candidate
+            }
+            if seen.insert(finalValue.lowercased()).inserted {
+                normalized.append(finalValue)
+            }
+        }
+        return normalized
+    }
+
+    static func normalizedProxyDNSServers(from raw: String) -> [String] {
+        (try? validatedProxyDNSServers(from: raw)) ?? []
+    }
+
+    static func normalizedProxyDNSServerInput(_ raw: String) throws -> String {
+        try validatedProxyDNSServers(from: raw).joined(separator: ", ")
     }
 }
 

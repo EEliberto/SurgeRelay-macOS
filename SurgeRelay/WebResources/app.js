@@ -2546,6 +2546,10 @@ function generalSettingsMarkup(settings) {
       ${settingsSwitchRow('登录时启动 Surge Relay', 'launchAtLogin', settings.launchAtLogin)}
       ${settingsSwitchRow('自动同步', 'automaticallyPublish', settings.automaticallyPublish)}
     </div></section>
+    <section class="editor-section"><h3>机场节点解析</h3><div class="editor-group">
+      <label class="form-row"><span>节点解析专用 DoH</span><input type="url" data-settings-control="airportProxyDNSServer" placeholder="可留空，或填如 https://doh.pub/dns-query" value="${escapeAttribute(settings.airportProxyDNSServer || '')}"></label>
+      <div class="settings-info-row"><small>类似 Mihomo 的 proxy-server-nameserver。机场自带私人 DoH 时优先使用机场的；其余机场仅在填写后按此 DoH 解析并保留其 [Host] 容灾别名。写入或同步配置时会自动一并更新 [General] always-real-ip 与 [Rule] DIRECT。</small></div>
+    </div><div class="settings-actions settings-actions-footer">${settings.airportProxyDNSServer ? '<button class="button" data-settings-action="clear-proxy-dns">清空</button>' : '<button class="button" data-settings-action="fill-doh-pub">填入 doh.pub</button>'}<button class="button primary" data-settings-action="save-proxy-dns">应用</button></div></section>
     <section class="editor-section"><h3>汇总平台</h3><div class="editor-group">
       ${settingsSwitchRow('生成 Surge Relay 汇总 (iOS 和 iPadOS)', 'platform-iOS', settings.platforms?.iOS)}
       ${settingsSwitchRow('生成 Surge Relay 汇总 (macOS)', 'platform-macOS', settings.platforms?.macOS)}
@@ -2689,7 +2693,7 @@ async function handleSettingsClick(event) {
   }
   const action = event.target.closest('[data-settings-action]');
   if (!action) return;
-  const shouldShowLoading = ['refresh-script-hub', 'test-github', 'switch-storage', 'clear-diagnostics'].includes(action.dataset.settingsAction);
+  const shouldShowLoading = ['refresh-script-hub', 'test-github', 'switch-storage', 'clear-diagnostics', 'fill-doh-pub', 'clear-proxy-dns', 'save-proxy-dns'].includes(action.dataset.settingsAction);
   if (shouldShowLoading) {
     action.disabled = true;
     action.classList.add('loading');
@@ -2704,7 +2708,14 @@ async function handleSettingsClick(event) {
       await copyText(action.dataset.value || '', action);
       return;
     }
-    if (action.dataset.settingsAction === 'refresh-script-hub') {
+    if (action.dataset.settingsAction === 'fill-doh-pub') {
+      await api('/api/settings/general', { method: 'PUT', json: { airportProxyDNSServer: 'https://doh.pub/dns-query' } });
+    } else if (action.dataset.settingsAction === 'clear-proxy-dns') {
+      await api('/api/settings/general', { method: 'PUT', json: { airportProxyDNSServer: '' } });
+    } else if (action.dataset.settingsAction === 'save-proxy-dns') {
+      const value = readSettingsControl('airportProxyDNSServer')?.value?.trim() || '';
+      await api('/api/settings/general', { method: 'PUT', json: { airportProxyDNSServer: value } });
+    } else if (action.dataset.settingsAction === 'refresh-script-hub') {
       await api('/api/settings/script-hub/refresh', { method: 'POST' });
     } else if (action.dataset.settingsAction === 'test-github') {
       await api('/api/settings/sync/test', { method: 'POST', json: githubSettingsPayload() });

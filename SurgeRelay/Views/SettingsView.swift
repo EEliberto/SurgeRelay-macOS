@@ -41,6 +41,8 @@ struct SettingsView: View {
     @State private var backStack: [SettingsPane] = []
     @State private var forwardStack: [SettingsPane] = []
     @State private var isHistoryNavigation = false
+    @State private var proxyDNSServerInput = ""
+    @State private var proxyDNSServerError: String?
 
     private enum ConnectionResult {
         case success(String)
@@ -272,6 +274,46 @@ struct SettingsView: View {
                 ))
             }
 
+            Section {
+                RelayInputRow(title: "节点解析专用 DoH", inputWidth: 280) {
+                    TextField("可留空，或填如 https://doh.pub/dns-query", text: $proxyDNSServerInput)
+                        .onSubmit { saveProxyDNSServer() }
+                }
+                HStack(spacing: 10) {
+                    if !proxyDNSServerInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("清空") {
+                            proxyDNSServerInput = ""
+                            saveProxyDNSServer()
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                    } else {
+                        Button("填入 doh.pub") {
+                            proxyDNSServerInput = "https://doh.pub/dns-query"
+                            saveProxyDNSServer()
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Spacer()
+                    Button("应用") {
+                        saveProxyDNSServer()
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isProxyDNSServerUnchanged && proxyDNSServerError == nil)
+                }
+                if let proxyDNSServerError {
+                    Text(proxyDNSServerError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("机场节点解析")
+            } footer: {
+                Text("类似 Mihomo 的 proxy-server-nameserver。机场自带私人 DoH 时优先使用机场的；其余机场仅在填写后按此 DoH 解析并保留其 [Host] 容灾别名。写入或同步配置时会自动一并更新 [General] always-real-ip 与 [Rule] DIRECT。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("汇总平台") {
                 ForEach(RelayPlatform.allCases) { platform in
                     Toggle("生成 Surge Relay 汇总 (\(platform.summaryDisplayName))", isOn: Binding(
@@ -284,6 +326,29 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            proxyDNSServerInput = model.settings.airportProxyDNSServer
+            proxyDNSServerError = nil
+        }
+        .onChange(of: model.settings.airportProxyDNSServer) { _, updated in
+            if proxyDNSServerInput != updated {
+                proxyDNSServerInput = updated
+            }
+        }
+    }
+
+    private var isProxyDNSServerUnchanged: Bool {
+        proxyDNSServerInput.trimmingCharacters(in: .whitespacesAndNewlines) == model.settings.airportProxyDNSServer
+    }
+
+    private func saveProxyDNSServer() {
+        proxyDNSServerError = nil
+        do {
+            let normalized = try model.updateAirportProxyDNSServer(proxyDNSServerInput)
+            proxyDNSServerInput = normalized
+        } catch {
+            proxyDNSServerError = error.localizedDescription
+        }
     }
 
     private var webSettings: some View {

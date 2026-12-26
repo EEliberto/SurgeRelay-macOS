@@ -18,17 +18,11 @@ enum AirportSubscriptionDirectRules {
             return [host] + subscription.redirectHosts
         }
         let nodeHosts = proxyEntries.compactMap { proxyServerHost(from: $0.definition) }
-        let dnsHosts = hostMappings.flatMap(\.encryptedDNSServers).compactMap { URL(string: $0)?.host }
-        let aliasTargetHosts = hostMappings.compactMap { mapping -> String? in
-            let firstToken = commaSeparatedTokens(in: mapping.value).first?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let lower = firstToken.lowercased()
-            guard !firstToken.isEmpty,
-                  !lower.hasPrefix("server:"),
-                  !lower.hasPrefix("script:"),
-                  !isIPAddress(firstToken) else { return nil }
-            return firstToken
+        let dnsHosts = hostMappings.flatMap { mapping in
+            mapping.encryptedDNSServers.compactMap { dnsHost(from: $0) }
+                + perLineServerHosts(in: mapping.value)
         }
+        let aliasTargetHosts = hostMappings.compactMap { aliasTargetHost(from: $0.value) }
         return Array(Set((sourceHosts + nodeHosts + dnsHosts + aliasTargetHosts).compactMap(rule(forHost:)))).sorted()
     }
 
@@ -162,6 +156,41 @@ enum AirportSubscriptionDirectRules {
         var ipv4 = in_addr()
         var ipv6 = in6_addr()
         return inet_pton(AF_INET, host, &ipv4) == 1 || inet_pton(AF_INET6, host, &ipv6) == 1
+    }
+
+    fileprivate static func aliasTargetHost(from value: String) -> String? {
+        let firstToken = commaSeparatedTokens(in: value).first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let lower = firstToken.lowercased()
+        guard !firstToken.isEmpty,
+              !lower.hasPrefix("server:"),
+              !lower.hasPrefix("script:"),
+              !isIPAddress(firstToken) else { return nil }
+        return firstToken
+    }
+
+    fileprivate static func perLineServerHosts(in value: String) -> [String] {
+        let tokens = commaSeparatedTokens(in: value)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let serverIndex = tokens.firstIndex(where: { $0.lowercased().hasPrefix("server:") }) else {
+            return []
+        }
+        let firstServer = String(tokens[serverIndex].dropFirst("server:".count))
+        var servers = [firstServer]
+        if serverIndex + 1 < tokens.count {
+            servers.append(contentsOf: tokens[(serverIndex + 1)...])
+        }
+        return servers.compactMap { dnsHost(from: $0) }
+    }
+
+    fileprivate static func dnsHost(from rawServer: String) -> String? {
+        let server = rawServer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !server.isEmpty, server.lowercased() != "system" else { return nil }
+        if isIPAddress(server) { return server }
+        if let host = URL(string: server)?.host { return host }
+        let candidate = server.contains("://") ? server : "https://\(server)"
+        return URL(string: candidate)?.host
     }
 
     fileprivate static func commaSeparatedTokens(in value: String) -> [String] {
@@ -321,5 +350,223 @@ enum AirportSubscriptionHostRules {
             return false
         }
         return true
+    }
+}
+
+enum AirportSubscriptionAlwaysRealIP {
+    static let markerPrefix = "# >>> Surge Relay 机场真实IP:"
+
+    static func hosts(
+        for subscriptions: [AirportSubscription],
+        proxyEntries: [AirportProxyEntry] = [],
+        hostMappings: [AirportHostMapping] = []
+    ) -> [String] {
+        let sourceHosts = subscriptions.flatMap { subscription -> [String] in
+            guard subscription.isConfigured,
+                  let url = URL(string: subscription.sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  let host = url.host else { return [] }
+            return [host] + subscription.redirectHosts
+        }
+        let nodeHosts = proxyEntries.compactMap { AirportSubscriptionDirectRules.proxyServerHost(from: $0.definition) }
+        let dnsHosts = hostMappings.flatMap { mapping in
+            mapping.encryptedDNSServers.compactMap { AirportSubscriptionDirectRules.dnsHost(from: $0) }
+                + AirportSubscriptionDirectRules.perLineServerHosts(in: mapping.value)
+        }
+        let aliasTargetHosts = hostMappings.compactMap { AirportSubscriptionDirectRules.aliasTargetHost(from: $0.value) }
+        let hostMappingKeys = hostMappings.map(\.hostKey)
+        return Array(Set((sourceHosts + nodeHosts + dnsHosts + aliasTargetHosts + hostMappingKeys).compactMap(normalizedHostname))).sorted()
+    }
+
+    static func previewLine(
+        for subscriptions: [AirportSubscription],
+        proxyEntries: [AirportProxyEntry] = [],
+        hostMappings: [AirportHostMapping] = []
+    ) -> String? {
+        let managedHosts = hosts(for: subscriptions, proxyEntries: proxyEntries, hostMappings: hostMappings)
+        guard !managedHosts.isEmpty else { return nil }
+        return "always-real-ip = %APPEND% \(managedHosts.joined(separator: ", "))"
+    }
+
+    static func updating(
+        _ configuration: String,
+        subscriptions: [AirportSubscription],
+        proxyEntries: [AirportProxyEntry] = [],
+        hostMappings: [AirportHostMapping] = []
+    ) throws -> String {
+        let newline = configuration.contains("\r\n") ? "\r\n" : "\n"
+        var lines = configuration.components(separatedBy: newline)
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        let desiredHosts = hosts(for: subscriptions, proxyEntries: proxyEntries, hostMappings: hostMappings)
+        let desiredLower = Set(desiredHosts.map { $0.lowercased() })
+
+        var generalHeader = lines.firstIndex { trimmed($0).lowercased() == "[general]" }
+        let markerIndices = lines.indices.filter { trimmed(lines[$0]).hasPrefix(markerPrefix) }
+        if !markerIndices.isEmpty {
+            guard let generalHeader, markerIndices.count == 1 else {
+                throw RelayError.invalidOutput("机场真实IP 标记位置异常或重复，未修改配置文件。")
+            }
+            let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
+            guard let markerIndex = markerIndices.first,
+                  markerIndex > generalHeader, markerIndex < generalEnd else {
+                throw RelayError.invalidOutput("机场真实IP 标记未位于 [General] 区块内，未修改配置文件。")
+            }
+        }
+
+        var previouslyManaged = Set<String>()
+        if let generalHeader {
+            let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
+            for index in (generalHeader + 1)..<generalEnd where trimmed(lines[index]).hasPrefix(markerPrefix) {
+                let rawList = String(trimmed(lines[index]).dropFirst(markerPrefix.count))
+                for token in AirportSubscriptionDirectRules.commaSeparatedTokens(in: rawList) {
+                    if let normalized = normalizedHostname(token) {
+                        previouslyManaged.insert(normalized)
+                    }
+                }
+            }
+        }
+
+        // Fast path: nothing to manage and nothing previously managed leaves existing lines untouched.
+        if desiredHosts.isEmpty, previouslyManaged.isEmpty {
+            return configuration
+        }
+
+        var existingLineIndex: Int?
+        var directivePrefix = ""
+        var userEntries: [String] = []
+        if let generalHeader {
+            let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
+            for index in (generalHeader + 1)..<generalEnd {
+                let text = trimmed(lines[index])
+                guard !text.isEmpty, !text.hasPrefix("#"), !text.hasPrefix("//"), !text.hasPrefix(";"),
+                      let equals = text.firstIndex(of: "=") else { continue }
+                let key = trimmed(String(text[..<equals])).lowercased()
+                guard key == "always-real-ip" else { continue }
+                existingLineIndex = index
+                let rawRHS = String(text[text.index(after: equals)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsed = parseAlwaysRealIPRHS(rawRHS)
+                directivePrefix = parsed.directivePrefix
+                var seenUser = Set<String>()
+                for entry in parsed.entries {
+                    let lower = entry.lowercased()
+                    guard !previouslyManaged.contains(lower),
+                          !desiredLower.contains(lower),
+                          seenUser.insert(lower).inserted else { continue }
+                    userEntries.append(entry)
+                }
+                break
+            }
+        }
+
+        // Remove old marker line(s) in [General], adjusting existingLineIndex if shifted.
+        if let generalHeader {
+            let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
+            let removals = ((generalHeader + 1)..<generalEnd)
+                .filter { trimmed(lines[$0]).hasPrefix(markerPrefix) }
+                .sorted(by: >)
+            for index in removals {
+                lines.remove(at: index)
+                if let current = existingLineIndex, index < current {
+                    existingLineIndex = current - 1
+                }
+            }
+        }
+
+        if desiredHosts.isEmpty {
+            if let index = existingLineIndex {
+                if userEntries.isEmpty && !previouslyManaged.isEmpty {
+                    lines.remove(at: index)
+                    if let generalHeader {
+                        let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
+                        if lines[(generalHeader + 1)..<generalEnd].allSatisfy({ trimmed($0).isEmpty }) {
+                            lines.removeSubrange(generalHeader..<generalEnd)
+                            while lines.first == "" { lines.removeFirst() }
+                        }
+                    }
+                } else {
+                    let rhs = userEntries.joined(separator: ", ")
+                    let prefix = directivePrefix.isEmpty ? "" : "\(directivePrefix) "
+                    lines[index] = "always-real-ip = \(prefix)\(rhs)".trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return lines.joined(separator: newline)
+        }
+
+        let markerLine = "\(markerPrefix) \(desiredHosts.joined(separator: ", "))"
+        let allEntries = userEntries + desiredHosts
+
+        if let index = existingLineIndex {
+            let prefix = directivePrefix.isEmpty ? "" : "\(directivePrefix) "
+            lines[index] = "always-real-ip = \(prefix)\(allEntries.joined(separator: ", "))"
+            lines.insert(markerLine, at: index)
+            return lines.joined(separator: newline)
+        }
+
+        let valueLine = "always-real-ip = %APPEND% \(allEntries.joined(separator: ", "))"
+        if generalHeader == nil {
+            let insertion = ["[General]", markerLine, valueLine, ""]
+            lines.insert(contentsOf: insertion, at: 0)
+            return lines.joined(separator: newline)
+        }
+
+        let generalEnd = sectionEndIndex(after: generalHeader!, in: lines)
+        var insertionIndex = generalEnd
+        while insertionIndex > generalHeader! + 1, trimmed(lines[insertionIndex - 1]).isEmpty {
+            insertionIndex -= 1
+        }
+        lines.insert(contentsOf: [markerLine, valueLine], at: insertionIndex)
+        return lines.joined(separator: newline)
+    }
+
+    private static func sectionEndIndex(after header: Int, in lines: [String]) -> Int {
+        lines[(header + 1)...].firstIndex { line in
+            let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.hasPrefix("[") && text.hasSuffix("]")
+        } ?? lines.endIndex
+    }
+
+    private static func parseAlwaysRealIPRHS(_ rawRHS: String) -> (directivePrefix: String, entries: [String]) {
+        var directivePrefix = ""
+        var valueBody = rawRHS.trimmingCharacters(in: .whitespacesAndNewlines)
+        for directive in ["%APPEND%", "%OVERWRITE%", "%INSERT%"] {
+            if valueBody.uppercased().hasPrefix(directive) {
+                let tail = String(valueBody.dropFirst(directive.count))
+                let trimmedTail = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmedTail.isEmpty {
+                    directivePrefix = directive
+                    valueBody = ""
+                    break
+                }
+                if trimmedTail.hasPrefix(",") {
+                    directivePrefix = directive
+                    valueBody = String(trimmedTail.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+                    break
+                }
+                if tail.first?.isWhitespace == true {
+                    directivePrefix = directive
+                    valueBody = trimmedTail
+                    break
+                }
+            }
+        }
+        let entries = AirportSubscriptionDirectRules.commaSeparatedTokens(in: valueBody)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return (directivePrefix, entries)
+    }
+
+    private static func normalizedHostname(_ raw: String) -> String? {
+        var host = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        }
+        while host.hasSuffix(".") { host.removeLast() }
+        guard !host.isEmpty, !host.contains(":"),
+              !AirportSubscriptionDirectRules.isIPAddress(host) else {
+            return nil
+        }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-*")
+        guard host.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return host
     }
 }

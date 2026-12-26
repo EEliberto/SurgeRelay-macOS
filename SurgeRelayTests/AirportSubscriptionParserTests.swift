@@ -695,4 +695,184 @@ struct AirportSubscriptionHostRulesTests {
         let secondMTime = try FileManager.default.attributesOfItem(atPath: policyURL.path)[.modificationDate] as? Date
         #expect(firstMTime == secondMTime)
     }
+
+    @Test func fallbackProxyDNSAppliesToNonPrivateAirportsAndPreservesAliases() throws {
+        let flowerCloudProfile = """
+        [General]
+        encrypted-dns-server = tls://119.29.29.29, tls://223.5.5.5, https://dns.alidns.com/dns-query, https://doh.pub/dns-query
+
+        [Proxy]
+        HK = trojan, 2ad30bj6-fc51.aws-agent.com, 443, password=abc
+        IPNode = trojan, 1.2.3.4, 443, password=def
+
+        [Host]
+        doh.pub = server:119.29.29.29
+        taobao.com = server:223.6.6.6
+        *.lan = server:system
+        2ad30bj6-fc51.aws-agent.com = 59415bj8-09x2.apt-agent.dev, server:tls://119.29.29.29, tls://223.5.5.5, https://dns.alidns.com/dns-query, https://doh.pub/dns-query
+        """
+        let sub = AirportSubscription(
+            name: "花云",
+            sourceURL: "https://sub.flower.example/api/v1/client/subscribe?token=1"
+        )
+        let fallback = ["https://doh.pub/dns-query"]
+
+        // Blank fallback drops generic-public-DNS-only aliases.
+        #expect(AirportSubscriptionParser.hostMappings(
+            from: Data(flowerCloudProfile.utf8),
+            subscription: sub,
+            fallbackDNSServers: []
+        ).isEmpty)
+
+        // Configured fallback preserves FlowerCloud failover alias while excluding boilerplate Host lines.
+        let withFallback = AirportSubscriptionParser.hostMappings(
+            from: Data(flowerCloudProfile.utf8),
+            subscription: sub,
+            fallbackDNSServers: fallback
+        )
+        #expect(AirportSubscriptionHostRules.formattedLines(for: withFallback) == [
+            "2ad30bj6-fc51.aws-agent.com = 59415bj8-09x2.apt-agent.dev, server:https://doh.pub/dns-query",
+        ])
+
+        // Private encrypted DNS always takes priority over the user fallback DoH.
+        let meslProfile = """
+        [General]
+        encrypted-dns-server = https://zone.rlose.com:39933/api-query/abc
+
+        [Proxy]
+        JP = snell, fz9ra.911-gt3-rs.com, 443, psk=secret
+
+        [Host]
+        fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com
+        """
+        let meslMappings = AirportSubscriptionParser.hostMappings(
+            from: Data(meslProfile.utf8),
+            fallbackDNSServers: fallback
+        )
+        #expect(AirportSubscriptionHostRules.formattedLines(for: meslMappings) == [
+            "fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com, server:https://zone.rlose.com:39933/api-query/abc",
+        ])
+
+        // Airport without any [Host] section still binds proxy domains to fallback DoH.
+        let noHostProfile = """
+        [Proxy]
+        SG = trojan, sg.nohost.example, 443, password=xyz
+        DirectIP = trojan, 8.8.4.4, 443, password=xyz
+        """
+        let noHostMappings = AirportSubscriptionParser.hostMappings(
+            from: Data(noHostProfile.utf8),
+            fallbackDNSServers: fallback
+        )
+        #expect(AirportSubscriptionHostRules.formattedLines(for: noHostMappings) == [
+            "sg.nohost.example = server:https://doh.pub/dns-query",
+        ])
+        let entries = try AirportSubscriptionParser.proxyEntries(from: Data(noHostProfile.utf8))
+        #expect(AirportSubscriptionDirectRules.rules(
+            for: [sub],
+            proxyEntries: entries,
+            hostMappings: withFallback + noHostMappings
+        ).contains("DOMAIN-SUFFIX,doh.pub,DIRECT"))
+    }
+
+    @Test func alwaysRealIPUpdaterPreservesUserEntriesAndIsIdempotent() throws {
+        var sub = AirportSubscription(
+            name: "花云",
+            sourceURL: "https://sub.flower.example/sub"
+        )
+        sub.redirectHosts = ["cdn.flower.example"]
+        let entries = [
+            AirportProxyEntry(originalName: "HK", definition: "trojan, 2ad30bj6-fc51.aws-agent.com, 443, password=1"),
+            AirportProxyEntry(originalName: "IP", definition: "trojan, 1.2.3.4, 443, password=2"),
+        ]
+        let mappings = [
+            AirportHostMapping(
+                hostKey: "2ad30bj6-fc51.aws-agent.com",
+                value: "59415bj8-09x2.apt-agent.dev",
+                encryptedDNSServers: ["https://doh.pub/dns-query"]
+            ),
+        ]
+        let original = """
+        [General]
+        loglevel = notify
+        always-real-ip = %APPEND% *.pub.3gppnetwork.org
+
+        [Rule]
+        FINAL,DIRECT
+        """
+
+        let first = try AirportSubscriptionAlwaysRealIP.updating(
+            original,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: mappings
+        )
+        #expect(first.contains("# >>> Surge Relay 机场真实IP: 2ad30bj6-fc51.aws-agent.com, 59415bj8-09x2.apt-agent.dev, cdn.flower.example, doh.pub, sub.flower.example"))
+        #expect(first.contains("always-real-ip = %APPEND% *.pub.3gppnetwork.org, 2ad30bj6-fc51.aws-agent.com, 59415bj8-09x2.apt-agent.dev, cdn.flower.example, doh.pub, sub.flower.example"))
+        #expect(!first.contains("1.2.3.4"))
+
+        // Idempotent when nothing changed.
+        #expect(try AirportSubscriptionAlwaysRealIP.updating(
+            first,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: mappings
+        ) == first)
+
+        // Rotates managed hosts while retaining user entries.
+        let rotatedMappings = [
+            AirportHostMapping(
+                hostKey: "2ad30bj6-fc51.aws-agent.com",
+                value: "rotated.apt-agent.dev",
+                encryptedDNSServers: ["https://doh.pub/dns-query"]
+            ),
+        ]
+        let second = try AirportSubscriptionAlwaysRealIP.updating(
+            first,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: rotatedMappings
+        )
+        #expect(!second.contains("59415bj8-09x2.apt-agent.dev"))
+        #expect(second.contains("rotated.apt-agent.dev"))
+        #expect(second.contains("*.pub.3gppnetwork.org"))
+
+        // Restores clean user always-real-ip line when all airports are removed.
+        let restored = try AirportSubscriptionAlwaysRealIP.updating(
+            second,
+            subscriptions: [],
+            proxyEntries: [],
+            hostMappings: []
+        )
+        #expect(restored == original)
+
+        // Inserts and cleanly removes when [General] was missing.
+        let minimal = "[Rule]\nFINAL,DIRECT\n"
+        let withGeneral = try AirportSubscriptionAlwaysRealIP.updating(
+            minimal,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: mappings
+        )
+        #expect(withGeneral.contains("[General]\n# >>> Surge Relay 机场真实IP:"))
+        let strippedMinimal = try AirportSubscriptionAlwaysRealIP.updating(
+            withGeneral,
+            subscriptions: [],
+            proxyEntries: [],
+            hostMappings: []
+        )
+        #expect(strippedMinimal == minimal)
+    }
+
+    @Test func appSettingsNormalizesAndValidatesProxyDNSServer() throws {
+        #expect(try AppSettings.normalizedProxyDNSServerInput("  ") == "")
+        #expect(try AppSettings.normalizedProxyDNSServerInput("server:HTTPS://doh.pub/dns-query，tls://223.5.5.5") == "https://doh.pub/dns-query, tls://223.5.5.5")
+        #expect(throws: Error.self) {
+            _ = try AppSettings.normalizedProxyDNSServerInput("not a valid dns")
+        }
+
+        let legacyJSON = Data(#"{"iconSearchRegion":"jp"}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(decodedLegacy.iconSearchRegion == "jp")
+        #expect(decodedLegacy.airportProxyDNSServer == "")
+    }
 }
