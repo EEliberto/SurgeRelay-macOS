@@ -621,13 +621,7 @@ private struct CombinedModuleRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            CrispAssetIcon(
-                name: platform.summaryIconAssetName,
-                size: 28,
-                cornerRadius: 28 * ModuleIconView.cornerRadiusRatio,
-                backgroundAlpha: 0.35,
-                borderAlpha: 0.45
-            )
+            CrispAssetIcon(name: platform.summaryIconAssetName, size: 28, contentMode: .fit)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Surge Relay 汇总 (\(platform.summaryDisplayName))")
                     .fontWeight(.semibold)
@@ -658,13 +652,7 @@ private struct CombinedModuleDetailView: View {
         Form {
             Section {
                 HStack(spacing: 16) {
-                    CrispAssetIcon(
-                        name: platform.summaryIconAssetName,
-                        size: 54,
-                        cornerRadius: 54 * ModuleIconView.cornerRadiusRatio,
-                        backgroundAlpha: 0.35,
-                        borderAlpha: 0.45
-                    )
+                    CrispAssetIcon(name: platform.summaryIconAssetName, size: 54, contentMode: .fit)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Surge Relay 汇总 (\(platform.summaryDisplayName))")
                             .font(.title3.bold())
@@ -1436,10 +1424,7 @@ struct IconEditorView: View {
             CrispAssetIcon(
                 name: RelayPlatform(rawValue: platformID)?.summaryIconAssetName ?? "SummaryIOSIcon",
                 size: 48,
-                contentMode: .fit,
-                cornerRadius: 12,
-                backgroundAlpha: 0.25,
-                borderAlpha: 0.45
+                contentMode: .fit
             )
         }
     }

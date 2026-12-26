@@ -812,7 +812,7 @@ struct SettingsView: View {
             HStack(spacing: 12) {
                 switch image {
                 case let .asset(name):
-                    CrispAssetIcon(name: name, size: 38, cornerRadius: 9)
+                    CrispAssetIcon(name: name, size: 38, contentMode: .fit)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {

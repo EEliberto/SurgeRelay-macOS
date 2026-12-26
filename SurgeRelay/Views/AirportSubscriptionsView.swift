@@ -196,7 +196,6 @@ struct AirportSubscriptionsView: View {
                     name: "AirportSubscriptionIcon",
                     size: 30,
                     contentMode: .fit,
-                    cornerRadius: 7,
                     opacity: opacity
                 )
             }
@@ -205,7 +204,6 @@ struct AirportSubscriptionsView: View {
                 name: "AirportSubscriptionIcon",
                 size: 30,
                 contentMode: .fit,
-                cornerRadius: 7,
                 opacity: opacity
             )
         }

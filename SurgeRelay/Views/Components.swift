@@ -212,11 +212,14 @@ enum CrispIconRenderer {
             : nil
 
         let appearance = NSAppearance(named: isDarkMode ? .darkAqua : .aqua)
-        var borderColor: CGColor = NSColor.separatorColor.withAlphaComponent(borderAlpha).cgColor
-        var backgroundColor: CGColor = NSColor.quaternaryLabelColor.withAlphaComponent(backgroundAlpha).cgColor
+        var borderColor: CGColor = NSColor.black.withAlphaComponent(0.10 * borderAlpha).cgColor
+        var backgroundColor: CGColor = NSColor.black.withAlphaComponent(0.098 * backgroundAlpha).cgColor
         appearance?.performAsCurrentDrawingAppearance {
-            borderColor = NSColor.separatorColor.withAlphaComponent(borderAlpha).cgColor
-            backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(backgroundAlpha).cgColor
+            // Multiply existing system alpha (e.g. 0.10) instead of replacing it with borderAlpha/backgroundAlpha.
+            let separator = NSColor.separatorColor.usingColorSpace(.sRGB) ?? NSColor.separatorColor
+            let quaternary = NSColor.quaternaryLabelColor.usingColorSpace(.sRGB) ?? NSColor.quaternaryLabelColor
+            borderColor = separator.withAlphaComponent(separator.alphaComponent * borderAlpha).cgColor
+            backgroundColor = quaternary.withAlphaComponent(quaternary.alphaComponent * backgroundAlpha).cgColor
         }
 
         context.saveGState()
@@ -260,21 +263,15 @@ enum CrispIconRenderer {
             context.fill(bounds)
             context.setBlendMode(.normal)
         }
-        context.restoreGState()
 
+        // Stroke clipPath at 2x strokeWidth while clipped to clipPath to match SwiftUI strokeBorder(lineWidth: 0.5).
         if borderAlpha > 0, let clipPath {
-            let strokeWidth: CGFloat = 0.5
-            let insetBounds = bounds.insetBy(dx: strokeWidth / 2, dy: strokeWidth / 2)
-            let insetRadius = max(cornerRadius - strokeWidth / 2, 0)
-            let borderPath = Path(roundedRect: insetBounds, cornerRadius: insetRadius, style: .continuous).cgPath
-            context.saveGState()
-            context.setAlpha(opacity)
             context.setStrokeColor(borderColor)
-            context.setLineWidth(strokeWidth)
-            context.addPath(borderPath)
+            context.setLineWidth(1.0)
+            context.addPath(clipPath)
             context.strokePath()
-            context.restoreGState()
         }
+        context.restoreGState()
 
         guard let output = context.makeImage() else { return nil }
         if let resolvedKey {

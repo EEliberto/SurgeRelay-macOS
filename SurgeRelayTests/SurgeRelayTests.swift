@@ -743,6 +743,36 @@ final class SurgeRelayTests: XCTestCase {
         ))
         XCTAssertEqual(dimmed.width, 96)
         XCTAssertEqual(dimmed.height, 96)
+
+        // Verify white icon edge stays bright (>= 235/255) rather than drawing a dark black border ring.
+        let whiteCtx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 128,
+            height: 128,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        whiteCtx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        whiteCtx.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+        let whiteSource = try XCTUnwrap(whiteCtx.makeImage())
+        let whiteRendered = try XCTUnwrap(CrispIconRenderer.renderedCGImage(
+            from: whiteSource,
+            cacheKey: "test-white-border",
+            size: 28,
+            scale: 2,
+            isDarkMode: false,
+            contentMode: .fill,
+            cornerRadius: 28 * ModuleIconView.cornerRadiusRatio,
+            backgroundAlpha: 0.35,
+            borderAlpha: 0.45
+        ))
+        let edgeBitmap = NSBitmapImageRep(cgImage: whiteRendered)
+        let topEdgeColor = try XCTUnwrap(edgeBitmap.colorAt(x: 28, y: 0)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(topEdgeColor.redComponent, 0.90)
+        XCTAssertGreaterThan(topEdgeColor.greenComponent, 0.90)
+        XCTAssertGreaterThan(topEdgeColor.blueComponent, 0.90)
     }
 }
 
