@@ -8,7 +8,7 @@
 
 2. 新增 `[General] always-real-ip`、机场 `[Host]` 专用 DoH 与 `[Rule] DIRECT` 一体化自动托管：
    - 仅当机场提供自有私人加密 DNS（或静态 IP / 自定义非公共 `server:`）时，自动按 Surge 原生 `别名, server:<DoH>` 写入目标配置的 `# >>> Surge Relay 机场主机映射` 区块，自动跳过通用站点、局域网模板与低效公共 DNS 冗余条目；
-   - 自动在 `[General]` 维护 `# >>> Surge Relay 机场真实IP:` 与 `always-real-ip = %APPEND% ...`，并将机场订阅、节点域名、`[Host]` 容灾别名目标与私人 DoH 域名一并加入直连规则（完整保留你原有的 `always-real-ip` 条目如 `*.pub.3gppnetwork.org`），防止经过上游 Surge 网关时拿到 Fake-IP 或触发二次代理。
+   - 自动在 `[General]` 中同步 `always-real-ip = %APPEND% ...`（不再写入多余重复的 `# >>> Surge Relay 机场真实IP:` 注释行），并将机场订阅、节点域名、`[Host]` 容灾别名目标与私人 DoH 域名一并加入直连规则（完整保留你原有的 `always-real-ip` 条目如 `*.pub.3gppnetwork.org`），防止经过上游 Surge 网关时拿到 Fake-IP 或触发二次代理。
 
 3. 优化全局图标 Retina 高清渲染：新增 CoreGraphics 高质量渐进重采样渲染器（`CGContext` + `interpolationQuality = .high`），按当前屏幕 `displayScale` 预采样至 1:1 物理像素（如 2x 屏 28pt → 56×56px），移除 SwiftUI 运行时 `.clipShape` / `.shadow` / `.brightness` 等离屏滤镜与 `AsyncImage` 二次模糊缩放；保留所有自带图标素材原本的自然圆角轮廓不额外裁切，仅对外部来源模块图标做圆角裁剪与等比例极细发丝描边合成，彻底解决侧边栏、配置页与图标选择器发虚、黑边及 R 角被裁的问题。
 

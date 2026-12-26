@@ -722,15 +722,22 @@ struct AirportSubscriptionHostRulesTests {
         FINAL,DIRECT
         """
 
-        let first = try AirportSubscriptionAlwaysRealIP.updating(
+        let firstAlwaysReal = try AirportSubscriptionAlwaysRealIP.updating(
             original,
             subscriptions: [sub],
             proxyEntries: entries,
             hostMappings: mappings
         )
-        #expect(first.contains("# >>> Surge Relay 机场真实IP: 2ad30bj6-fc51.aws-agent.com, cdn.flower.example, fz9ra.911-gt3-rs.com, r32q37lg4x6qi4.if5lu.dirvt.com, sub.flower.example, zone.rlose.com"))
+        let firstWithHost = try AirportSubscriptionHostRules.updating(firstAlwaysReal, hostMappings: mappings)
+        let first = try AirportSubscriptionDirectRules.updating(
+            firstWithHost,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: mappings
+        )
+        #expect(!firstAlwaysReal.contains("# >>> Surge Relay 机场真实IP:"))
+        #expect(!firstAlwaysReal.contains("1.2.3.4"))
         #expect(first.contains("always-real-ip = %APPEND% *.pub.3gppnetwork.org, 2ad30bj6-fc51.aws-agent.com, cdn.flower.example, fz9ra.911-gt3-rs.com, r32q37lg4x6qi4.if5lu.dirvt.com, sub.flower.example, zone.rlose.com"))
-        #expect(!first.contains("1.2.3.4"))
 
         // Idempotent when nothing changed.
         #expect(try AirportSubscriptionAlwaysRealIP.updating(
@@ -740,7 +747,7 @@ struct AirportSubscriptionHostRulesTests {
             hostMappings: mappings
         ) == first)
 
-        // Rotates managed hosts while retaining user entries.
+        // Rotates managed hosts while retaining user entries and cleaning old hosts from managed blocks.
         let rotatedMappings = [
             AirportHostMapping(
                 hostKey: "fz9ra.911-gt3-rs.com",
@@ -748,17 +755,40 @@ struct AirportSubscriptionHostRulesTests {
                 encryptedDNSServers: ["https://radar.rlose.com/api-query/abc"]
             ),
         ]
-        let second = try AirportSubscriptionAlwaysRealIP.updating(
+        let secondAlwaysReal = try AirportSubscriptionAlwaysRealIP.updating(
             first,
             subscriptions: [sub],
             proxyEntries: entries,
             hostMappings: rotatedMappings
         )
+        let secondWithHost = try AirportSubscriptionHostRules.updating(secondAlwaysReal, hostMappings: rotatedMappings)
+        let second = try AirportSubscriptionDirectRules.updating(
+            secondWithHost,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: rotatedMappings
+        )
+        #expect(!second.contains("# >>> Surge Relay 机场真实IP:"))
         #expect(!second.contains("r32q37lg4x6qi4.if5lu.dirvt.com"))
         #expect(!second.contains("zone.rlose.com"))
         #expect(second.contains("rotated.if5lu.dirvt.com"))
         #expect(second.contains("radar.rlose.com"))
         #expect(second.contains("*.pub.3gppnetwork.org"))
+
+        // Legacy comment lines from 27122507 are stripped during migration.
+        let legacyWithComment = second.replacingOccurrences(
+            of: "always-real-ip = %APPEND% *.pub.3gppnetwork.org,",
+            with: "# >>> Surge Relay 机场真实IP: stale.legacy.example\nalways-real-ip = %APPEND% *.pub.3gppnetwork.org, stale.legacy.example,"
+        )
+        let migrated = try AirportSubscriptionAlwaysRealIP.updating(
+            legacyWithComment,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: rotatedMappings
+        )
+        #expect(!migrated.contains("# >>> Surge Relay 机场真实IP:"))
+        #expect(!migrated.contains("stale.legacy.example"))
+        #expect(migrated.contains("*.pub.3gppnetwork.org"))
 
         // Restores clean user always-real-ip line when all airports are removed.
         let restored = try AirportSubscriptionAlwaysRealIP.updating(
@@ -767,23 +797,47 @@ struct AirportSubscriptionHostRulesTests {
             proxyEntries: [],
             hostMappings: []
         )
-        #expect(restored == original)
+        let restoredHost = try AirportSubscriptionHostRules.updating(restored, hostMappings: [])
+        let restoredFinal = try AirportSubscriptionDirectRules.updating(
+            restoredHost,
+            subscriptions: [],
+            proxyEntries: [],
+            hostMappings: []
+        )
+        #expect(restoredFinal.contains("[General]\nloglevel = notify\nalways-real-ip = %APPEND% *.pub.3gppnetwork.org\n"))
+        #expect(!restoredFinal.contains("2ad30bj6-fc51.aws-agent.com"))
 
         // Inserts and cleanly removes when [General] was missing.
         let minimal = "[Rule]\nFINAL,DIRECT\n"
-        let withGeneral = try AirportSubscriptionAlwaysRealIP.updating(
+        let withGeneralOnly = try AirportSubscriptionAlwaysRealIP.updating(
             minimal,
             subscriptions: [sub],
             proxyEntries: entries,
             hostMappings: mappings
         )
-        #expect(withGeneral.contains("[General]\n# >>> Surge Relay 机场真实IP:"))
-        let strippedMinimal = try AirportSubscriptionAlwaysRealIP.updating(
+        let withGeneralAndHost = try AirportSubscriptionHostRules.updating(withGeneralOnly, hostMappings: mappings)
+        let withGeneral = try AirportSubscriptionDirectRules.updating(
+            withGeneralAndHost,
+            subscriptions: [sub],
+            proxyEntries: entries,
+            hostMappings: mappings
+        )
+        #expect(withGeneral.contains("[General]\nalways-real-ip = %APPEND%"))
+        #expect(!withGeneral.contains("# >>> Surge Relay 机场真实IP:"))
+        let strippedMinimalReal = try AirportSubscriptionAlwaysRealIP.updating(
             withGeneral,
             subscriptions: [],
             proxyEntries: [],
             hostMappings: []
         )
-        #expect(strippedMinimal == minimal)
+        let strippedMinimalHost = try AirportSubscriptionHostRules.updating(strippedMinimalReal, hostMappings: [])
+        let strippedMinimal = try AirportSubscriptionDirectRules.updating(
+            strippedMinimalHost,
+            subscriptions: [],
+            proxyEntries: [],
+            hostMappings: []
+        )
+        #expect(!strippedMinimal.contains("always-real-ip"))
+        #expect(!strippedMinimal.contains("[General]"))
     }
 }

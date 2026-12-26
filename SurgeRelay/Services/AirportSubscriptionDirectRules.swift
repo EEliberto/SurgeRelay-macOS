@@ -354,7 +354,7 @@ enum AirportSubscriptionHostRules {
 }
 
 enum AirportSubscriptionAlwaysRealIP {
-    static let markerPrefix = "# >>> Surge Relay 机场真实IP:"
+    static let legacyMarkerPrefix = "# >>> Surge Relay 机场真实IP:"
 
     static func hosts(
         for subscriptions: [AirportSubscription],
@@ -391,7 +391,8 @@ enum AirportSubscriptionAlwaysRealIP {
         _ configuration: String,
         subscriptions: [AirportSubscription],
         proxyEntries: [AirportProxyEntry] = [],
-        hostMappings: [AirportHostMapping] = []
+        hostMappings: [AirportHostMapping] = [],
+        previouslyManagedHosts: Set<String> = []
     ) throws -> String {
         let newline = configuration.contains("\r\n") ? "\r\n" : "\n"
         var lines = configuration.components(separatedBy: newline)
@@ -400,24 +401,15 @@ enum AirportSubscriptionAlwaysRealIP {
         let desiredHosts = hosts(for: subscriptions, proxyEntries: proxyEntries, hostMappings: hostMappings)
         let desiredLower = Set(desiredHosts.map { $0.lowercased() })
 
-        var generalHeader = lines.firstIndex { trimmed($0).lowercased() == "[general]" }
-        let markerIndices = lines.indices.filter { trimmed(lines[$0]).hasPrefix(markerPrefix) }
-        if !markerIndices.isEmpty {
-            guard let generalHeader, markerIndices.count == 1 else {
-                throw RelayError.invalidOutput("机场真实IP 标记位置异常或重复，未修改配置文件。")
-            }
-            let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
-            guard let markerIndex = markerIndices.first,
-                  markerIndex > generalHeader, markerIndex < generalEnd else {
-                throw RelayError.invalidOutput("机场真实IP 标记未位于 [General] 区块内，未修改配置文件。")
-            }
-        }
+        let generalHeader = lines.firstIndex { trimmed($0).lowercased() == "[general]" }
 
-        var previouslyManaged = Set<String>()
+        var previouslyManaged = Set(previouslyManagedHosts.compactMap(normalizedHostname))
+        var hasLegacyMarker = false
         if let generalHeader {
             let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
-            for index in (generalHeader + 1)..<generalEnd where trimmed(lines[index]).hasPrefix(markerPrefix) {
-                let rawList = String(trimmed(lines[index]).dropFirst(markerPrefix.count))
+            for index in (generalHeader + 1)..<generalEnd where trimmed(lines[index]).hasPrefix(legacyMarkerPrefix) {
+                hasLegacyMarker = true
+                let rawList = String(trimmed(lines[index]).dropFirst(legacyMarkerPrefix.count))
                 for token in AirportSubscriptionDirectRules.commaSeparatedTokens(in: rawList) {
                     if let normalized = normalizedHostname(token) {
                         previouslyManaged.insert(normalized)
@@ -425,9 +417,11 @@ enum AirportSubscriptionAlwaysRealIP {
                 }
             }
         }
+        previouslyManaged.formUnion(managedDirectRuleHosts(in: lines))
+        previouslyManaged.formUnion(managedHostMappingHosts(in: lines))
 
         // Fast path: nothing to manage and nothing previously managed leaves existing lines untouched.
-        if desiredHosts.isEmpty, previouslyManaged.isEmpty {
+        if desiredHosts.isEmpty, previouslyManaged.isEmpty, !hasLegacyMarker {
             return configuration
         }
 
@@ -458,11 +452,11 @@ enum AirportSubscriptionAlwaysRealIP {
             }
         }
 
-        // Remove old marker line(s) in [General], adjusting existingLineIndex if shifted.
+        // Remove any legacy marker comment lines in [General], adjusting existingLineIndex if shifted.
         if let generalHeader {
             let generalEnd = sectionEndIndex(after: generalHeader, in: lines)
             let removals = ((generalHeader + 1)..<generalEnd)
-                .filter { trimmed(lines[$0]).hasPrefix(markerPrefix) }
+                .filter { trimmed(lines[$0]).hasPrefix(legacyMarkerPrefix) }
                 .sorted(by: >)
             for index in removals {
                 lines.remove(at: index)
@@ -492,20 +486,17 @@ enum AirportSubscriptionAlwaysRealIP {
             return lines.joined(separator: newline)
         }
 
-        let markerLine = "\(markerPrefix) \(desiredHosts.joined(separator: ", "))"
         let allEntries = userEntries + desiredHosts
 
         if let index = existingLineIndex {
             let prefix = directivePrefix.isEmpty ? "" : "\(directivePrefix) "
             lines[index] = "always-real-ip = \(prefix)\(allEntries.joined(separator: ", "))"
-            lines.insert(markerLine, at: index)
             return lines.joined(separator: newline)
         }
 
         let valueLine = "always-real-ip = %APPEND% \(allEntries.joined(separator: ", "))"
         if generalHeader == nil {
-            let insertion = ["[General]", markerLine, valueLine, ""]
-            lines.insert(contentsOf: insertion, at: 0)
+            lines.insert(contentsOf: ["[General]", valueLine, ""], at: 0)
             return lines.joined(separator: newline)
         }
 
@@ -514,8 +505,55 @@ enum AirportSubscriptionAlwaysRealIP {
         while insertionIndex > generalHeader! + 1, trimmed(lines[insertionIndex - 1]).isEmpty {
             insertionIndex -= 1
         }
-        lines.insert(contentsOf: [markerLine, valueLine], at: insertionIndex)
+        lines.insert(valueLine, at: insertionIndex)
         return lines.joined(separator: newline)
+    }
+
+    private static func managedDirectRuleHosts(in lines: [String]) -> Set<String> {
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let start = lines.firstIndex(where: { trimmed($0) == AirportSubscriptionDirectRules.startMarker }),
+              let end = lines.indices.dropFirst(start + 1).first(where: { trimmed(lines[$0]) == AirportSubscriptionDirectRules.endMarker }) else {
+            return []
+        }
+        var hosts = Set<String>()
+        for index in (start + 1)..<end {
+            let tokens = trimmed(lines[index]).components(separatedBy: ",").map { trimmed($0) }
+            guard tokens.count == 3,
+                  ["DOMAIN", "DOMAIN-SUFFIX"].contains(tokens[0].uppercased()),
+                  tokens[2].uppercased() == "DIRECT",
+                  let normalized = normalizedHostname(tokens[1]) else { continue }
+            hosts.insert(normalized)
+        }
+        return hosts
+    }
+
+    private static func managedHostMappingHosts(in lines: [String]) -> Set<String> {
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard let start = lines.firstIndex(where: { trimmed($0) == AirportSubscriptionHostRules.startMarker }),
+              let end = lines.indices.dropFirst(start + 1).first(where: { trimmed(lines[$0]) == AirportSubscriptionHostRules.endMarker }) else {
+            return []
+        }
+        var hosts = Set<String>()
+        for index in (start + 1)..<end {
+            let text = trimmed(lines[index])
+            guard !text.isEmpty, !text.hasPrefix("#"),
+                  let equals = text.firstIndex(of: "=") else { continue }
+            let hostKey = String(text[..<equals]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = String(text[text.index(after: equals)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let normalized = normalizedHostname(hostKey) {
+                hosts.insert(normalized)
+            }
+            if let aliasTarget = AirportSubscriptionDirectRules.aliasTargetHost(from: value),
+               let normalized = normalizedHostname(aliasTarget) {
+                hosts.insert(normalized)
+            }
+            for serverHost in AirportSubscriptionDirectRules.perLineServerHosts(in: value) {
+                if let normalized = normalizedHostname(serverHost) {
+                    hosts.insert(normalized)
+                }
+            }
+        }
+        return hosts
     }
 
     private static func sectionEndIndex(after header: Int, in lines: [String]) -> Int {
