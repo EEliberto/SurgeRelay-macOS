@@ -146,9 +146,36 @@ enum AirportSubscriptionParser {
             if !added { break }
         }
 
-        return parsedMappings.filter {
-            hostKeyMatchesRelevantHosts($0.hostKey, relevantHosts: relevantHosts)
+        return parsedMappings.filter { mapping in
+            guard hostKeyMatchesRelevantHosts(mapping.hostKey, relevantHosts: relevantHosts) else {
+                return false
+            }
+            return shouldSyncHostMapping(mapping)
         }
+    }
+
+    private static func shouldSyncHostMapping(_ mapping: AirportHostMapping) -> Bool {
+        if !mapping.encryptedDNSServers.isEmpty {
+            return true
+        }
+        let tokens = commaSeparatedTokens(in: mapping.value)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !tokens.isEmpty else { return false }
+        if tokens.allSatisfy(AirportSubscriptionDirectRules.isIPAddress) {
+            return true
+        }
+        for token in tokens where token.lowercased().hasPrefix("server:") {
+            let serverList = String(token.dropFirst("server:".count))
+            let servers = commaSeparatedTokens(in: serverList)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            return servers.contains { server in
+                let normalized = server.contains("://") ? server : "https://\(server)"
+                return !isGenericPublicDNSServer(normalized)
+            }
+        }
+        return false
     }
 
     private static func isGenericPublicDNSServer(_ server: String) -> Bool {

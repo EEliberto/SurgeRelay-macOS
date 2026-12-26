@@ -560,7 +560,7 @@ struct AirportSubscriptionHostRulesTests {
         #expect(mappings.isEmpty)
     }
 
-    @Test func skipsGenericPublicDNSServersWhilePreservingAirportAliasAndPrivateDoH() {
+    @Test func skipsPlainAliasesWithoutAirportPrivateDNSWhilePreservingPrivateDoHAndDirectTargetRules() {
         let flowerCloudProfile = """
         [General]
         encrypted-dns-server = tls://119.29.29.29, tls://223.5.5.5, https://dns.alidns.com/dns-query, https://doh.pub/dns-query
@@ -575,12 +575,25 @@ struct AirportSubscriptionHostRulesTests {
         """
 
         let mappings = AirportSubscriptionParser.hostMappings(from: Data(flowerCloudProfile.utf8))
-        #expect(mappings.count == 1)
-        #expect(mappings[0].encryptedDNSServers.isEmpty)
-        #expect(AirportSubscriptionHostRules.formattedLines(for: mappings) == [
-            "2ad30bj6-fc51.aws-agent.com = 59415bj8-09x2.apt-agent.dev",
+        #expect(mappings.isEmpty)
+
+        let meslProfile = """
+        [General]
+        encrypted-dns-server = https://zone.rlose.com:39933/api-query/r32q37lg4x6qi4, https://radar.rlose.com/api-query/r32q37lg4x6qi4
+
+        [Proxy]
+        香港 01 = anytls, fz9ra.911-gt3-rs.com, 5673, password=secret
+
+        [Host]
+        fz9ra.911-gt3-rs.com = r32q37lg4x6qi4.if5lu.dirvt.com
+        """
+        let meslMappings = AirportSubscriptionParser.hostMappings(from: Data(meslProfile.utf8))
+        #expect(meslMappings.count == 1)
+        #expect(AirportSubscriptionDirectRules.rules(for: [], proxyEntries: [], hostMappings: meslMappings) == [
+            "DOMAIN-SUFFIX,r32q37lg4x6qi4.if5lu.dirvt.com,DIRECT",
+            "DOMAIN-SUFFIX,radar.rlose.com,DIRECT",
+            "DOMAIN-SUFFIX,zone.rlose.com,DIRECT",
         ])
-        #expect(AirportSubscriptionDirectRules.rules(for: [], proxyEntries: [], hostMappings: mappings).isEmpty)
     }
 
     @Test func updatesIdempotentlyDeduplicatesAndCleansUpOnRemoval() throws {
@@ -661,6 +674,7 @@ struct AirportSubscriptionHostRulesTests {
         ]
         let rules = AirportSubscriptionDirectRules.rules(for: [], proxyEntries: [], hostMappings: mappings)
         #expect(rules == [
+            "DOMAIN-SUFFIX,r32q37lg4x6qi4.if5lu.dirvt.com,DIRECT",
             "DOMAIN-SUFFIX,radar.rlose.com,DIRECT",
             "DOMAIN-SUFFIX,zone.rlose.com,DIRECT",
         ])

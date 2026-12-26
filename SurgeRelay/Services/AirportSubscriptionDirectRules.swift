@@ -19,7 +19,17 @@ enum AirportSubscriptionDirectRules {
         }
         let nodeHosts = proxyEntries.compactMap { proxyServerHost(from: $0.definition) }
         let dnsHosts = hostMappings.flatMap(\.encryptedDNSServers).compactMap { URL(string: $0)?.host }
-        return Array(Set((sourceHosts + nodeHosts + dnsHosts).compactMap(rule(forHost:)))).sorted()
+        let aliasTargetHosts = hostMappings.compactMap { mapping -> String? in
+            let firstToken = commaSeparatedTokens(in: mapping.value).first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let lower = firstToken.lowercased()
+            guard !firstToken.isEmpty,
+                  !lower.hasPrefix("server:"),
+                  !lower.hasPrefix("script:"),
+                  !isIPAddress(firstToken) else { return nil }
+            return firstToken
+        }
+        return Array(Set((sourceHosts + nodeHosts + dnsHosts + aliasTargetHosts).compactMap(rule(forHost:)))).sorted()
     }
 
     static func block(
