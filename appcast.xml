@@ -3,6 +3,17 @@
     <channel>
         <title>Surge Relay</title>
         <item>
+            <title>261228</title>
+            <pubDate>Mon, 28 Dec 2026 18:48:11 +0800</pubDate>
+            <link>https://github.com/EEliberto/SurgeRelay-macOS/releases/tag/v261228</link>
+            <sparkle:version>27122801</sparkle:version>
+            <sparkle:shortVersionString>261228</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[修复了一些已知问题。]]></description>
+            <enclosure url="https://github.com/EEliberto/SurgeRelay-macOS/releases/download/v261228/Surge-Relay-261228-build-27122801.dmg" type="application/octet-stream" sparkle:edSignature="KCNqPIT4e6h98hcOHZP2DwCpvXfroQNoLkG+5WYiXhIyup6HPjRbsPUP/gsUjKcfG9g8zw+MEgszTBIKBkivBQ==" length="29962102"/>
+        </item>
+        <item>
             <title>261225</title>
             <pubDate>Sat, 26 Dec 2026 14:19:03 +0800</pubDate>
             <link>https://github.com/EEliberto/SurgeRelay-macOS/releases/tag/v261225</link>
