@@ -1081,6 +1081,11 @@ final class AppModel {
                     in: effectiveContent,
                     relativeTo: module.sourceURL
                 )
+                guard isCurrentSynchronizationSource(moduleValue) else {
+                    pendingModuleUpdateIDs.insert(module.id)
+                    synchronizationCompletedCount += 1
+                    continue
+                }
                 module.iconURL = detectedIcon?.absoluteString
                 module.detectedSourceFormat = detectedFormat(for: module.sourceFormat, source: module.sourceURL)
                 if let customStr = module.customIconURL, let customURL = URL(string: customStr) {
@@ -1717,6 +1722,7 @@ final class AppModel {
                 changed = true
             }
             let detectedIcon = await processingWorker.iconURL(in: content, relativeTo: module.sourceURL)
+            guard isCurrentSynchronizationSource(moduleValue) else { continue }
             let value = detectedIcon?.absoluteString
             let iconChanged = module.iconURL != value
             if iconChanged {
@@ -2463,13 +2469,15 @@ extension AppModel {
         
         let effectiveURL = customIconURL ?? modules[index].iconURL
         if let effectiveURL, let url = URL(string: effectiveURL) {
-            try? await iconStore.cacheIcon(from: url, for: id, force: true)
+            try? await iconStore.cacheIcon(from: url, for: id, force: true, replacingSelection: true)
         } else {
             try? await iconStore.removeIcon(for: id)
         }
         
+        guard let current = modules.first(where: { $0.id == id }),
+              current.customIconURL == customIconURL else { return }
         scheduleCombinedRebuild()
-        statusMessage = "已更新 \(modules[index].name) 的自定义图标"
+        statusMessage = "已更新 \(current.name) 的自定义图标"
     }
     
     func updatePlatformCustomIcon(platform: RelayPlatform, customIconURL: String?, source: CustomIconSource = .manual) async throws {

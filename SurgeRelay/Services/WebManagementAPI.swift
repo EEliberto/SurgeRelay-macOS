@@ -628,8 +628,13 @@ enum WebManagementAPI {
     }
 
     private static func iconURL(for module: RelayModule) -> String? {
-        if FileManager.default.fileExists(atPath: ModuleIconStore.cachedURL(for: module.id).path) {
-            return "/api/modules/\(module.id.uuidString.lowercased())/icon"
+        let file = ModuleIconStore.cachedURL(for: module.id)
+        // Atomic writes replace the inode, including a refresh of the same URL.
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+           let modified = attributes[.modificationDate] as? Date,
+           let inode = attributes[.systemFileNumber] as? NSNumber {
+            let revision = "\(inode.uint64Value)-\(modified.timeIntervalSince1970.bitPattern)"
+            return "/api/modules/\(module.id.uuidString.lowercased())/icon?v=\(revision)"
         }
         return module.customIconURL ?? module.iconURL
     }
@@ -641,7 +646,7 @@ enum WebManagementAPI {
         }
         return WebHTTPResponse(
             contentType: imageContentType(data),
-            headers: ["Cache-Control": "private, max-age=3600"],
+            headers: ["Cache-Control": "private, no-cache"],
             body: data
         )
     }

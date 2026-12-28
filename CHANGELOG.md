@@ -1,3 +1,7 @@
+## Surge Relay 261228
+
+修复了一些已知问题。
+
 ## Surge Relay 261225
 
 感谢你使用 Surge Relay！

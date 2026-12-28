@@ -311,7 +311,7 @@ button { color: inherit; }
 }
 .module-toggle input:disabled + .toggle-track::after { opacity: .68; }
 .airport-empty { min-height: 150px; padding: 24px; display: grid; place-items: center; align-content: center; gap: 10px; color: var(--secondary-label); }
-.airport-empty > .symbol { width: 30px; height: 30px; }
+.airport-empty > img { width: 30px; height: 30px; object-fit: contain; }
 .airport-configuration-preview pre, .airport-preview-content pre {
   margin: 0;
   padding: 18px;

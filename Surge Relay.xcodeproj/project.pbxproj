@@ -51,6 +51,7 @@
 		73DA0C1D67BF5603F9D67A2D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 635792E0623514DF6232A5D1 /* Sparkle */; };
 		74EC897C29E5F3DF32C57812 /* WebResources in Resources */ = {isa = PBXBuildFile; fileRef = 1F700D434F8EB4A3091FD216 /* WebResources */; };
 		75B5F5E0E0AF845CD0C5FACE /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B63578065A9F7B8CC166FF2 /* KeychainStore.swift */; };
+		7695DBEA74EEA858A7F55273 /* airport-node-names.json in Resources */ = {isa = PBXBuildFile; fileRef = 94ED2E40B0C3B5FC891418CE /* airport-node-names.json */; };
 		7C572FDC0AAFFA9B908BD3B8 /* AirportSubscriptionDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5BF27187B8859AF1E45EBCB /* AirportSubscriptionDownload.swift */; };
 		8375967E58B7560C4A7FE4B4 /* EmbeddedScriptHubEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE767EF4FAD14A21E2B2FDCC /* EmbeddedScriptHubEngine.swift */; };
 		867673A7795057E6FE20DEB2 /* NetworkPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41A01030FABE46B093E69E06 /* NetworkPathMonitor.swift */; };
@@ -155,6 +156,7 @@
 		87C37C3A54DB5CBC3F1EBCF0 /* AirportSubscriptionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirportSubscriptionsView.swift; sourceTree = "<group>"; };
 		902F412F0A05D22007CBDC94 /* AutomationAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutomationAPITests.swift; sourceTree = "<group>"; };
 		928AD0A8B93F157296A37C3C /* ScriptHubWorkerMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScriptHubWorkerMain.swift; sourceTree = "<group>"; };
+		94ED2E40B0C3B5FC891418CE /* airport-node-names.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "airport-node-names.json"; sourceTree = "<group>"; };
 		A00DC6E63075F21C67B4B1EB /* ServiceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceModels.swift; sourceTree = "<group>"; };
 		A52EA7BE044528DB0E91468E /* RemoteManagementClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteManagementClient.swift; sourceTree = "<group>"; };
 		A532731E293DA280A8A42D96 /* ModuleOrdering.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModuleOrdering.swift; sourceTree = "<group>"; };
@@ -321,6 +323,7 @@
 		992FBA5B9AB9596787D9E76C /* SurgeRelayTests */ = {
 			isa = PBXGroup;
 			children = (
+				F291B6C2BCE3952E74F836BA /* Fixtures */,
 				E4C271BCE3EE44CE47379AF2 /* AirportSubscriptionParserTests.swift */,
 				902F412F0A05D22007CBDC94 /* AutomationAPITests.swift */,
 				A632A09F875AFE2F6ADC7A42 /* SurgeRelayTests.swift */,
@@ -357,6 +360,14 @@
 				483CCF19A1FCC5AE9104DCB7 /* SurgeRelayScriptWorker */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		F291B6C2BCE3952E74F836BA /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				94ED2E40B0C3B5FC891418CE /* airport-node-names.json */,
+			);
+			path = Fixtures;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -407,6 +418,7 @@
 			buildConfigurationList = 0ED6314309B11493AFBE5F66 /* Build configuration list for PBXNativeTarget "Surge RelayTests" */;
 			buildPhases = (
 				80D88AE2DCBE8E83CB9E4C62 /* Sources */,
+				669E714E86DA235FE9CE5922 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -427,7 +439,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					4A04FF582F9CE3A55B1FC986 = {
 						ProvisioningStyle = Automatic;
@@ -465,6 +477,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		669E714E86DA235FE9CE5922 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7695DBEA74EEA858A7F55273 /* airport-node-names.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8D40EF6810E24EB600001DFC /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -638,7 +658,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 27122509;
+				CURRENT_PROJECT_VERSION = 27122801;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -652,7 +672,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 261225;
+				MARKETING_VERSION = 261228;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -736,7 +756,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 27122509;
+				CURRENT_PROJECT_VERSION = 27122801;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -756,7 +776,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 261225;
+				MARKETING_VERSION = 261228;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

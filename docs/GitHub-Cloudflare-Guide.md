@@ -40,7 +40,7 @@
 2. `Repository name` 填写 `Surge-Relay`。名称可以不同，但后续必须保持一致。
 3. 可见性选择 **Private**。
 4. 勾选 **Add a README file**。这一步会创建 `main` 分支；空仓库无法通过 Surge Relay 完成首次发布。
-5. 点击 **Create repository**。
+5. 点按 **Create repository**。
 
 创建后，复制浏览器地址栏中的仓库地址，例如：
 
@@ -55,13 +55,13 @@ https://github.com/your-name/Surge-Relay
 👉 [立即打开已预填名称和 `Contents: write` 的 Token 页面](https://github.com/settings/personal-access-tokens/new?name=Surge+Relay&description=Surge+Relay+publishing&expires_in=365&contents=write)
 
 1. 打开 GitHub 的 [Fine-grained personal access tokens](https://github.com/settings/personal-access-tokens)。
-2. 点击 **Generate new token**。
+2. 点按 **Generate new token**。
 3. `Token name` 填写 `Surge Relay`。
 4. `Expiration` 建议选择一个你能记住的期限；到期后需要重新创建并在 App 中替换。
 5. `Resource owner` 选择刚才创建仓库的账号。
 6. `Repository access` 选择 **Only select repositories**，只勾选 `Surge-Relay`。
 7. 展开 `Repository permissions`，把 **Contents** 设置为 **Read and write**；其他权限保持默认。
-8. 点击 **Generate token**，立即复制生成的 Token。
+8. 点按 **Generate token**，立即复制生成的 Token。
 
 Token 通常以 `github_pat_` 开头。GitHub 只会完整显示一次；如果丢失，请删除旧 Token 后重新创建。
 
@@ -84,10 +84,10 @@ Token 通常以 `github_pat_` 开头。GitHub 只会完整显示一次；如果�
 2. 进入 **Workers & Pages**，选择 **Create application**。
 3. 创建一个基础 Worker，名称可填写 `surge-relay`。
 4. 首次部署后进入 Worker，打开代码编辑器（界面中可能显示为 `Edit code`）。
-5. 删除示例代码，粘贴下面的完整代码，然后点击 **Deploy**。
+5. 删除示例代码，粘贴下面的完整代码，然后点按 **Deploy**。
 
 <details>
-<summary><strong>点击展开并复制 Worker 完整代码</strong></summary>
+<summary><strong>点按展开并复制 Worker 完整代码</strong></summary>
 
 ```js
 const githubHeaders = (token) => ({
@@ -188,7 +188,7 @@ export default {
 
 `GITHUB_OWNER` 是 GitHub 用户名，不是邮箱或昵称。`GITHUB_TOKEN` 必须选择 **Secret** 类型。
 
-添加完成后点击 **Deploy**。Cloudflare 会提供一个类似下面的公共地址：
+添加完成后点按 **Deploy**。Cloudflare 会提供一个类似下面的公共地址：
 
 ```text
 https://surge-relay.your-subdomain.workers.dev
@@ -212,7 +212,7 @@ https://surge-relay.your-subdomain.workers.dev
 4. `仓库地址` 填写第一步复制的完整 GitHub 地址。
 5. `GitHub Token` 填写第二步创建的可写 Token。
 6. `公共地址` 填写 Cloudflare 提供的 `workers.dev` 地址，不要在末尾添加文件名。
-7. 点击 **验证并切换到 GitHub**。
+7. 点按 **验证并切换到 GitHub**。
 
 验证过程中，Surge Relay 会依次确认：
 
@@ -246,7 +246,7 @@ https://你的-worker-地址/Surge-Relay.sgmodule
 
 ### Worker 首页显示 `Worker is not configured`
 
-Cloudflare 中缺少 `GITHUB_TOKEN` Secret。添加后必须再次点击 **Deploy**。
+Cloudflare 中缺少 `GITHUB_TOKEN` Secret。添加后必须再次点按 **Deploy**。
 
 ### Worker 首页正常，但模块地址显示 `Not Found`
 

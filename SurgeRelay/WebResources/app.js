@@ -378,7 +378,7 @@ async function api(path, options = {}) {
   if (options.json !== undefined) { headers.set('Content-Type', 'application/json'); body = JSON.stringify(options.json); }
   let response;
   try {
-    response = await fetch(path, { method: options.method || 'GET', headers, body });
+    response = await fetch(path, { method: options.method || 'GET', headers, body, cache: options.cache });
   } catch (error) {
     if (error instanceof TypeError && (error.message.toLowerCase().includes('failed to fetch') || error.message.toLowerCase().includes('load failed') || error.message.toLowerCase().includes('network error'))) {
       throw new Error('应用未连接或网络错误');
@@ -395,9 +395,12 @@ async function api(path, options = {}) {
   return options.metadata ? { data, etag: response.headers.get('etag') } : data;
 }
 
+let snapshotRevision = 0;
 async function loadState(initial = false, renderCurrentDetail = false) {
   try {
-    const next = await api('/api/state');
+    const revision = ++snapshotRevision;
+    const next = await api('/api/state', { cache: 'no-store' });
+    if (revision !== snapshotRevision && state) return true;
     applyState(next, initial, renderCurrentDetail);
     return true;
   } catch (error) {
@@ -407,6 +410,7 @@ async function loadState(initial = false, renderCurrentDetail = false) {
 }
 
 function applyState(next, initial = false, renderCurrentDetail = false) {
+    ++snapshotRevision;
     const previous = state;
     state = next;
     if (initial) {
@@ -505,19 +509,30 @@ function patchLiveState(previous, next) {
     return;
   }
 
-  if (selectedID === 'airports') {
-    // Keep the current DOM and scroll position stable while server events arrive.
-    // User-initiated airport actions explicitly reload and render their result.
-    return;
-  }
-
   const previousList = previous.modules.map(module => [module.id, module.name, module.sourceFormatTitle, module.iconURL].join('|')).join('\n');
   const nextList = next.modules.map(module => [module.id, module.name, module.sourceFormatTitle, module.iconURL].join('|')).join('\n');
   if (previousList !== nextList) renderSidebar(); else patchSidebarLive();
 
+  // Update images in place so live events cannot discard edited arguments or drafts.
+  if (selectedID === 'airports') {
+    const icons = new Map((next.airports?.subscriptions || []).map(a => [a.id, a.iconURL]));
+    for (const row of ui.detail.querySelectorAll('.airport-row')) {
+      const id = row.querySelector('[data-airport-toggle]')?.dataset.airportToggle;
+      if (icons.has(id)) patchIcon(row.querySelector('.module-icon'), icons.get(id), 'airplane.circle.fill');
+    }
+    return;
+  }
   if (detailTab !== 'info') return;
+  if (previousList !== nextList) {
+    const icons = new Map(next.modules.map(m => [m.id, m.iconURL]));
+    for (const input of ui.detail.querySelectorAll('[data-platform-module-toggle]')) {
+      patchIcon(input.closest('.detail-row').querySelector('.module-icon'), icons.get(input.dataset.platformModuleToggle));
+    }
+    if (icons.has(selectedID)) patchIcon(ui.detail.querySelector('.module-detail-icon-clickable'), icons.get(selectedID));
+  }
   if (selectedID && selectedID.startsWith('combined-')) {
     const currentPlatform = next.platforms.find(p => p.id === selectedPlatform) || next.platforms[0];
+    patchIcon(ui.detail.querySelector('.summary-module-icon'), currentPlatform.iconURL || '/summary-icon.png?v=2');
     patchDetailValue('包含来源', `${currentPlatform.enabledModules.length} / ${next.modules.length}`);
     patchDetailValue('最新更新', formatDate(next.combined.lastUpdatedAt, '尚未更新'));
     return;
@@ -528,6 +543,21 @@ function patchLiveState(previous, next) {
   patchDetailValue('来源格式', module.sourceFormatTitle);
   patchDetailValue('汇总订阅', next.combined.subscriptionURL || '等待发布配置');
   patchDetailValue('上次更新', formatDate(module.lastUpdatedAt, '从未更新'));
+}
+
+function moduleHeaderIcon(url) {
+  return url
+    ? `<img src="${escapeAttribute(url)}" alt="" style="width: 100%; height: 100%; object-fit: cover;">`
+    : `<span class="symbol" data-symbol="shippingbox" style="width: 24px; height: 24px; color: var(--secondary-label);"></span>`;
+}
+
+function patchIcon(container, url, symbol = 'shippingbox') {
+  if (!container || (container.querySelector('img')?.getAttribute('src') || '') === (url || '')) return;
+  if (container.matches('[data-action="edit-icon"]')) return setTemplateHTML(container, moduleHeaderIcon(url));
+  if (container.classList.contains('module-icon')) {
+    container.classList.toggle(symbol === 'shippingbox' ? 'placeholder' : 'airport-default-icon', !url);
+  }
+  setTemplateHTML(container, url ? '<img alt="" src="' + escapeAttribute(url) + '">' : '<span class="symbol" data-symbol="' + symbol + '"></span>');
 }
 
 function patchDetailValue(label, value) {
@@ -756,7 +786,7 @@ function renderAirportDetail(animate = true) {
         <button class="icon-button destructive-icon" data-action="delete-airport" data-airport-id="${airport.id}" type="button" title="删除" aria-label="删除"><span class="symbol" data-symbol="trash"></span></button>
       </div>
     </div>`;
-  }).join('') : `<div class="airport-empty"><span class="symbol" data-symbol="airplane"></span><strong>还没有机场</strong><button class="button" data-action="add-airport" type="button">添加机场</button></div>`;
+  }).join('') : `<div class="airport-empty"><img src="/airport-subscription-icon.png?v=3" alt=""><strong>还没有机场</strong><button class="button" data-action="add-airport" type="button">添加机场</button></div>`;
 
   const configurationRows = configurations.map(configuration => {
     const fileName = configuration.path.split('/').filter(Boolean).pop() || configuration.path;
@@ -791,9 +821,7 @@ function renderModuleDetail(module, animate = true) {
     loadPreview(`/api/modules/${module.id}/preview`, true);
     return;
   }
-  const iconHtml = module.iconURL
-    ? `<img src="${escapeAttribute(module.iconURL)}" alt="" style="width: 100%; height: 100%; object-fit: cover;">`
-    : `<span class="symbol" data-symbol="shippingbox" style="width: 24px; height: 24px; color: var(--secondary-label);"></span>`;
+  const iconHtml = moduleHeaderIcon(module.iconURL);
   const headerSection = `
     <section class="form-section-view module-detail-header-section">
       <div class="group-box module-detail-header-card">
@@ -1762,7 +1790,7 @@ async function applyCustomIcon(url) {
     });
     showToast(result.message);
     closeDialog(ui.iconDialog);
-    await loadState(false, true);
+    await loadState(false, false);
   } catch (error) {
     showToast(error.message, true);
   }
@@ -1783,7 +1811,7 @@ async function commitIconDraft() {
       : await api(targetPath, { method: 'DELETE' });
     showToast(result.message);
     closeDialog(ui.iconDialog);
-    await loadState(false, true);
+    await loadState(false, false);
   } catch (error) {
     showToast(error.message, true);
   }
