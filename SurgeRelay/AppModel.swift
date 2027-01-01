@@ -1411,27 +1411,33 @@ final class AppModel {
         }
     }
 
+    func verifyGitHubRepository(_ destination: GitHubSettings, token: String) async throws {
+        guard destination.isConfigured else { throw RelayError.githubNotConfigured }
+        guard !token.isEmpty else { throw RelayError.githubTokenMissing }
+        guard destination.hasValidCloudflarePublicBaseURL else { throw RelayError.cloudflareNotConfigured }
+        let isPrivate = try await githubClient.test(settings: destination, token: token)
+        guard isPrivate else { throw RelayError.githubRepositoryMustBePrivate }
+    }
+
     private func validateGitHubDestination(publishCurrentModule: Bool = true) async throws {
         githubToken = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard settings.github.isConfigured else { throw RelayError.githubNotConfigured }
-        guard !githubToken.isEmpty else { throw RelayError.githubTokenMissing }
-        guard settings.github.hasValidCloudflarePublicBaseURL else {
-            throw RelayError.cloudflareNotConfigured
+        let destination = settings.github
+        let token = githubToken
+        try await verifyGitHubRepository(destination, token: token)
+        guard settings.github == destination, githubToken == token else {
+            throw RelayError.invalidOutput("同步配置已更改，请重新验证。")
         }
-
-        let isPrivate = try await githubClient.test(settings: settings.github, token: githubToken)
-        guard isPrivate else { throw RelayError.githubRepositoryMustBePrivate }
         settings.github.repositoryIsPrivate = true
 
         if publishCurrentModule, await fileStore.hasCombined() {
             _ = try await publishAllInternal()
         } else {
-            try await verifyCloudflareEndpoint()
+            try await verifyCloudflareEndpoint(destination)
         }
     }
 
-    private func verifyCloudflareEndpoint() async throws {
-        let value = settings.github.publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    func verifyCloudflareEndpoint(_ destination: GitHubSettings) async throws {
+        let value = destination.publicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value) else { throw RelayError.cloudflareNotConfigured }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")

@@ -223,11 +223,13 @@ enum WebManagementAPI {
     }
 
     private static func applyWebSettings(_ mutation: WebServerSettingsMutation, to model: AppModel) throws {
+        if let port = mutation.webServerPort, !(1...65_535).contains(port) {
+            throw WebAPIError.invalidPort
+        }
         if let webServerEnabled = mutation.webServerEnabled {
             model.settings.webServerEnabled = webServerEnabled
         }
         if let webServerPort = mutation.webServerPort {
-            guard (1...65_535).contains(webServerPort) else { throw WebAPIError.invalidPort }
             model.settings.webServerPort = webServerPort
         }
         model.applyWebServerSettings()
@@ -244,21 +246,37 @@ enum WebManagementAPI {
     }
 
     private static func testSyncSettings(_ mutation: WebSyncSettingsMutation, on model: AppModel) async throws {
-        try applyGitHubDraft(mutation, to: model)
-        model.presentedError = nil
-        await model.testGitHub(showProgress: false)
-        if let error = model.presentedError {
-            model.presentedError = nil
-            throw RelayError.invalidOutput(error)
+        let original = model.settings.github
+        let originalToken = model.githubToken
+        let originalMode = model.settings.storageMode
+        var draft = try gitHubDraft(mutation, model: model)
+        try await model.verifyGitHubRepository(draft.settings, token: draft.token)
+        try await model.verifyCloudflareEndpoint(draft.settings)
+        try Task.checkCancellation()
+        // Other Web clients or the app may have edited the destination while verification was in flight.
+        guard model.settings.github == original, model.githubToken == originalToken,
+              model.settings.storageMode == originalMode else {
+            throw RelayError.invalidOutput("同步配置已更改，请重新载入后再验证。")
         }
+        draft.settings.repositoryIsPrivate = true
+        model.settings.github = draft.settings
+        model.githubToken = draft.token
+        model.saveSettings()
+        model.statusMessage = "GitHub 私有仓库与 Cloudflare 发布链路验证成功"
     }
 
     private static func applySyncSettings(_ mutation: WebSyncSettingsMutation, to model: AppModel) async throws {
-        if mutation.storageMode == StorageMode.gitHub.rawValue || model.settings.storageMode == .gitHub {
-            try applyGitHubDraft(mutation, to: model)
-        }
-        if let rawMode = mutation.storageMode {
+        let mode = try mutation.storageMode.map { rawMode in
             guard let mode = StorageMode(rawValue: rawMode) else { throw WebAPIError.invalidStorageMode }
+            return mode
+        }
+        if mode == .gitHub || model.settings.storageMode == .gitHub {
+            let draft = try gitHubDraft(mutation, model: model)
+            model.settings.github = draft.settings
+            model.githubToken = draft.token
+            model.saveSettings()
+        }
+        if let mode {
             model.presentedError = nil
             let switched = await model.setStorageMode(mode)
             if !switched {
@@ -266,29 +284,25 @@ enum WebManagementAPI {
                 model.presentedError = nil
                 throw RelayError.invalidOutput(message)
             }
-        } else {
-            model.saveSettings()
         }
     }
 
-    private static func applyGitHubDraft(_ mutation: WebSyncSettingsMutation, to model: AppModel) throws {
+    private static func gitHubDraft(_ mutation: WebSyncSettingsMutation, model: AppModel) throws -> (settings: GitHubSettings, token: String) {
+        var settings = model.settings.github
         if let githubRepository = mutation.githubRepository {
             guard let parsed = parseGitHubRepository(githubRepository) else {
                 throw RelayError.invalidOutput("请输入有效的 GitHub 仓库地址，例如 https://github.com/owner/repository。")
             }
-            model.settings.github.owner = parsed.owner
-            model.settings.github.repository = parsed.repository
+            settings.owner = parsed.owner
+            settings.repository = parsed.repository
         }
         if let githubPublicBaseURL = mutation.githubPublicBaseURL {
-            model.settings.github.publicBaseURL = githubPublicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            settings.publicBaseURL = githubPublicBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let githubToken = mutation.githubToken {
-            model.githubToken = githubToken.trimmingCharacters(in: .whitespacesAndNewlines)
-            model.settings.githubToken = model.githubToken
-        }
-        if model.settings.github.branch.isEmpty { model.settings.github.branch = "main" }
-        if model.settings.github.directory.isEmpty { model.settings.github.directory = "modules" }
-        model.saveSettings()
+        if settings.branch.isEmpty { settings.branch = "main" }
+        if settings.directory.isEmpty { settings.directory = "modules" }
+        let token = (mutation.githubToken ?? model.githubToken).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (settings, token)
     }
 
     private static func parseGitHubRepository(_ value: String) -> (owner: String, repository: String)? {

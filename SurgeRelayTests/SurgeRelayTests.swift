@@ -516,6 +516,51 @@ final class SurgeRelayTests: XCTestCase {
         XCTAssertNil(WebManagementServer.parseRequest(Data(oversized.utf8), isLoopback: true))
     }
 
+    @MainActor
+    func testFailedWebSyncVerificationKeepsExistingSettings() async throws {
+        let model = AppModel()
+        model.deviceMode = .server
+        model.settings.github.repositoryIsPrivate = true
+        model.settings.github.publicBaseURL = "https://original.invalid"
+        model.githubToken = "original-token"
+        model.settings.githubToken = model.githubToken
+        let original = model.settings.github
+        let request = WebHTTPRequest(
+            method: "POST", path: "/api/settings/sync/test", query: [:], headers: [:],
+            body: try JSONEncoder().encode([
+                "githubRepository": "test/changed", "githubToken": "draft-token",
+                "githubPublicBaseURL": "invalid"
+            ]), isLoopback: true
+        )
+        let result = await WebManagementAPI.response(for: request, model: model)
+        XCTAssertEqual(result.status, 400)
+        XCTAssertEqual(model.settings.github, original)
+        XCTAssertEqual(model.githubToken, "original-token")
+        XCTAssertEqual(model.settings.githubToken, "original-token")
+    }
+
+    @MainActor
+    func testInvalidWebSettingsDoNotApplyOtherFields() async throws {
+        let model = AppModel()
+        model.deviceMode = .server
+        model.settings.webServerEnabled = true
+        model.settings.storageMode = .gitHub
+        let original = model.settings.github
+        let requests = [
+            ("web", #"{"webServerEnabled":false,"webServerPort":0}"#),
+            ("sync", #"{"storageMode":"invalid","githubRepository":"other/repo"}"#)
+        ]
+        for (section, body) in requests {
+            let request = WebHTTPRequest(method: "PUT", path: "/api/settings/\(section)", query: [:],
+                                         headers: [:], body: Data(body.utf8), isLoopback: true)
+            let result = await WebManagementAPI.response(for: request, model: model)
+            XCTAssertEqual(result.status, 400)
+        }
+        XCTAssertTrue(model.settings.webServerEnabled)
+        XCTAssertEqual(model.settings.github, original)
+        XCTAssertEqual(model.settings.storageMode, .gitHub)
+    }
+
     func testAppSettingsDecodesWebManagementDefaults() throws {
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         XCTAssertFalse(settings.webServerEnabled)
