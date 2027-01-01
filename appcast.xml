@@ -3,6 +3,32 @@
     <channel>
         <title>Surge Relay</title>
         <item>
+            <title>270101</title>
+            <pubDate>Fri, 01 Jan 2027 13:56:59 +0800</pubDate>
+            <link>https://github.com/EEliberto/SurgeRelay-macOS/releases/tag/v270101</link>
+            <sparkle:version>28010101</sparkle:version>
+            <sparkle:shortVersionString>270101</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[感谢你使用 Surge Relay！
+
+本次 270101 更新修复了上一版 Web 管理页面的加载问题，并改进了多设备同步和编辑体验。
+
+1. 修复打开或刷新 Web 管理页面时出现 `snapshotRevision` 报错、模块列表和详情无法显示的问题。首次加载遇到网络中断时，重新连接后会打开原来访问的页面。
+
+2. 修复在其他设备上调整汇总模块开关、增删机场订阅或删除当前模块后，网页仍显示旧内容的问题。修复桌面端后退后无法点击“前进”的问题。
+
+3. 修复快速切换模块时，旧请求影响当前模块参数或覆盖其他模块草稿的问题。写入期间可以继续编辑，重新打开预览时会保留尚未提交的内容。
+
+4. 修复修改已验证的 GitHub 配置后不显示“验证并保存配置”按钮的问题。验证失败时保留原配置，避免影响现有同步。
+
+5. 修复连续搜索图标时，较早的搜索结果覆盖新结果的问题。
+
+Surge Relay 致力于为你带来更好的 Surge Pro 体验，如果你在使用中遇到任何问题，欢迎在 GitHub 提交 Issue。
+]]></description>
+            <enclosure url="https://github.com/EEliberto/SurgeRelay-macOS/releases/download/v270101/Surge-Relay-270101-build-28010101.dmg" type="application/octet-stream" sparkle:edSignature="uXZXvCb62nT4gFzWtWTX/FMGAIRCo2SyAeQ1YY7eYehIBchhcrL2ihV7rQe5h5umHyobuD7/YJElFi+uMbqnAg==" length="29967010"/>
+        </item>
+        <item>
             <title>261228</title>
             <pubDate>Mon, 28 Dec 2026 18:48:11 +0800</pubDate>
             <link>https://github.com/EEliberto/SurgeRelay-macOS/releases/tag/v261228</link>
