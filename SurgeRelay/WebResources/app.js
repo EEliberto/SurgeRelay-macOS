@@ -153,15 +153,17 @@ let airportPreviewMode = 'changes';
 /** @type {{ moduleID: string, arguments: Array<{key: string, defaultValue: string, value: string}>, help: string|null } | null} */
 let moduleArgumentsState = null;
 let moduleArgumentsLoadToken = 0;
+const pendingArgumentWrites = new Set();
 let previewText = '';
 let previewSavedText = '';
 let previewPath = '';
 let previewETag = null;
 let previewLoadGeneration = 0;
-const pendingPreviewWrites = new Set();
+const pendingPreviewWrites = new Map();
 function previewDraftKey(path) { return `surge-relay:preview-draft:${path}`; }
 function persistPreviewDraft() {
-  if (!previewPath || !document.querySelector('#code-editor')) return;
+  const editor = document.querySelector('#code-editor');
+  if (!previewPath || !editor || editor.disabled) return;
   try {
     if (previewText === previewSavedText) localStorage.removeItem(previewDraftKey(previewPath));
     else localStorage.setItem(previewDraftKey(previewPath), JSON.stringify({ text: previewText, base: previewSavedText, etag: previewETag }));
@@ -193,6 +195,7 @@ let nameLookupSequence = 0;
 let autoFilledName = '';
 let manualNameEdited = false;
 let listScrollY = 0;
+let lastHistoryIndex = Number(history.state?.relayMaxIndex ?? 0);
 let stateRecoveryTimer = null;
 let stateRecoveryAttempt = 0;
 let stateEvents = null;
@@ -363,8 +366,6 @@ document.getElementById('icon-search-region-select').addEventListener('change', 
   performIconSearch();
 });
 
-loadState(true, true).finally(startStateEvents);
-
 function textField(key, label, prompt = '', help = '', multiline = false) { return { type: multiline ? 'textarea' : 'text', key, label, prompt, help }; }
 function toggleField(key, label) { return { type: 'toggle', key, label }; }
 function headingField(label) { return { type: 'heading', label }; }
@@ -397,21 +398,27 @@ async function api(path, options = {}) {
 
 let snapshotRevision = 0;
 async function loadState(initial = false, renderCurrentDetail = false) {
+  const revision = ++snapshotRevision;
   try {
-    const revision = ++snapshotRevision;
     const next = await api('/api/state', { cache: 'no-store' });
     if (revision !== snapshotRevision && state) return true;
     applyState(next, initial, renderCurrentDetail);
     return true;
   } catch (error) {
+    if (revision !== snapshotRevision && state) return true;
     showToast(error.message, true);
     return false;
   }
 }
 
-function applyState(next, initial = false, renderCurrentDetail = false) {
-    ++snapshotRevision;
+function applyState(next, initializeView = false, renderCurrentDetail = false) {
+    if (!Array.isArray(next?.modules) || !Array.isArray(next.platforms) || !next.combined || !next.activity) {
+      throw new Error('未能载入完整的页面数据，请重新连接。');
+    }
     const previous = state;
+    // A live event or retry may deliver the first snapshot after a failed request.
+    const initial = initializeView || !previous;
+    const previousID = selectedID;
     state = next;
     if (initial) {
       let requested = new URL(location.href).searchParams.get('module');
@@ -441,7 +448,18 @@ function applyState(next, initial = false, renderCurrentDetail = false) {
       selectedID = 'combined-' + selectedPlatform;
     }
     if (!selectedID && !mobileLayout.matches) selectedID = defaultDetailSelection();
-    if (initial || renderCurrentDetail) {
+    const changedSelection = !initial && previousID !== selectedID;
+    if (changedSelection) {
+      detailTab = 'info';
+      moduleArgumentsState = null;
+      ++moduleArgumentsLoadToken;
+      const url = new URL(location.href);
+      if (url.searchParams.has('module')) {
+        url.searchParams.set('module', selectedID);
+        history.replaceState({ ...history.state, module: selectedID }, '', url);
+      }
+    }
+    if (initial || renderCurrentDetail || changedSelection) {
       renderSidebar();
       renderActivity();
       renderDetail(false);
@@ -452,6 +470,7 @@ function applyState(next, initial = false, renderCurrentDetail = false) {
     }
     if (initial) requestAnimationFrame(() => ui.body.classList.remove('initializing'));
     updateDesktopNavigationButtons();
+    ++snapshotRevision;
 }
 
 function defaultDetailSelection() {
@@ -466,9 +485,9 @@ function defaultDetailSelection() {
 function updateDesktopNavigationButtons() {
   if (!ui.desktopBack || !ui.desktopForward) return;
   const currentIndex = Number(history.state?.relayIndex ?? 0);
-  const maximumIndex = Number(history.state?.relayMaxIndex ?? currentIndex);
+  lastHistoryIndex = Math.max(lastHistoryIndex, currentIndex);
   ui.desktopBack.disabled = currentIndex <= 0;
-  ui.desktopForward.disabled = currentIndex >= maximumIndex;
+  ui.desktopForward.disabled = currentIndex >= lastHistoryIndex;
 }
 
 function startStateEvents() {
@@ -481,11 +500,14 @@ function startStateEvents() {
   stateEvents?.close();
   stateEvents = new EventSource('/api/events');
   stateEvents.addEventListener('state', event => {
-    clearTimeout(stateRecoveryTimer);
-    stateRecoveryTimer = null;
-    stateRecoveryAttempt = 0;
-    try { applyState(JSON.parse(event.data), false, false); }
-    catch (_) { /* The next event contains a complete state snapshot. */ }
+    try {
+      applyState(JSON.parse(event.data));
+      clearTimeout(stateRecoveryTimer);
+      stateRecoveryTimer = null;
+      stateRecoveryAttempt = 0;
+    } catch (_) {
+      startStateRecovery();
+    }
   });
   stateEvents.onerror = () => {
     if (document.hidden || stateRecoveryTimer) return;
@@ -503,18 +525,25 @@ function startStateRecovery() {
   }, delay);
 }
 
-function patchLiveState(previous, next) {
-  if (!previous) {
-    renderSidebar();
-    return;
-  }
+function rowsChanged(before = [], after = [], keys) {
+  return before.length !== after.length || after.some((row, i) => keys.some(key => row[key] !== before[i][key]));
+}
 
-  const previousList = previous.modules.map(module => [module.id, module.name, module.sourceFormatTitle, module.iconURL].join('|')).join('\n');
-  const nextList = next.modules.map(module => [module.id, module.name, module.sourceFormatTitle, module.iconURL].join('|')).join('\n');
-  if (previousList !== nextList) renderSidebar(); else patchSidebarLive();
+function patchLiveState(previous, next) {
+  const listChanged = rowsChanged(previous.modules, next.modules, ['id', 'name', 'sourceFormatTitle', 'sourceURL', 'outputFileName']);
+  const iconsChanged = rowsChanged(previous.modules, next.modules, ['iconURL']);
+  if (listChanged || iconsChanged) renderSidebar(); else patchSidebarLive();
 
   // Update images in place so live events cannot discard edited arguments or drafts.
   if (selectedID === 'airports') {
+    const before = previous.airports, after = next.airports;
+    if (before?.configurationPreview !== after?.configurationPreview ||
+        rowsChanged(before?.subscriptions, after?.subscriptions, ['id', 'name', 'sourceURL', 'isEnabled', 'hasCache', 'lastUpdatedAt', 'lastError']) ||
+        rowsChanged(before?.configurations, after?.configurations, ['id', 'path', 'isEnabled', 'lastWrittenAt'])) {
+      renderAirportDetail(false);
+      return;
+    }
+    if (!rowsChanged(before?.subscriptions, after?.subscriptions, ['iconURL'])) return;
     const icons = new Map((next.airports?.subscriptions || []).map(a => [a.id, a.iconURL]));
     for (const row of ui.detail.querySelectorAll('.airport-row')) {
       const id = row.querySelector('[data-airport-toggle]')?.dataset.airportToggle;
@@ -523,7 +552,7 @@ function patchLiveState(previous, next) {
     return;
   }
   if (detailTab !== 'info') return;
-  if (previousList !== nextList) {
+  if (iconsChanged) {
     const icons = new Map(next.modules.map(m => [m.id, m.iconURL]));
     for (const input of ui.detail.querySelectorAll('[data-platform-module-toggle]')) {
       patchIcon(input.closest('.detail-row').querySelector('.module-icon'), icons.get(input.dataset.platformModuleToggle));
@@ -532,6 +561,18 @@ function patchLiveState(previous, next) {
   }
   if (selectedID && selectedID.startsWith('combined-')) {
     const currentPlatform = next.platforms.find(p => p.id === selectedPlatform) || next.platforms[0];
+    const previousPlatform = previous.platforms.find(p => p.id === selectedPlatform);
+    if (!currentPlatform || listChanged || previous.storageMode !== next.storageMode ||
+        previousPlatform?.subscriptionURL !== currentPlatform.subscriptionURL || previousPlatform?.fileName !== currentPlatform.fileName) {
+      renderCombinedDetail(false);
+      return;
+    }
+    const enabled = new Set(currentPlatform.enabledModules);
+    for (const input of ui.detail.querySelectorAll('[data-platform-module-toggle]')) {
+      if (!input.disabled) input.checked = enabled.has(input.dataset.platformModuleToggle);
+    }
+    const bulk = ui.detail.querySelector('[data-action="toggle-all-modules"]');
+    if (bulk) bulk.textContent = next.modules.length && next.modules.every(m => enabled.has(m.id)) ? '全部停用' : '全部启用';
     patchIcon(ui.detail.querySelector('.summary-module-icon'), currentPlatform.iconURL || '/summary-icon.png?v=2');
     patchDetailValue('包含来源', `${currentPlatform.enabledModules.length} / ${next.modules.length}`);
     patchDetailValue('最新更新', formatDate(next.combined.lastUpdatedAt, '尚未更新'));
@@ -540,6 +581,13 @@ function patchLiveState(previous, next) {
 
   const module = next.modules.find(item => item.id === selectedID);
   if (!module) return;
+  if (ui.desktopTitle.textContent !== module.name) {
+    ui.desktopTitle.textContent = ui.mobileTitle.textContent = module.name;
+    const title = ui.detail.querySelector('.module-detail-copy h2');
+    if (title) title.textContent = module.name;
+  }
+  const individual = ui.detail.querySelector('[data-individual-icloud-export]');
+  if (individual && !individual.disabled) individual.checked = Boolean(module.exportsIndividualModuleToICloud);
   patchDetailValue('来源格式', module.sourceFormatTitle);
   patchDetailValue('汇总订阅', next.combined.subscriptionURL || '等待发布配置');
   patchDetailValue('上次更新', formatDate(module.lastUpdatedAt, '从未更新'));
@@ -967,29 +1015,35 @@ function refreshArgumentActions() {
   const resetButton = section.querySelector('[data-action="reset-arguments"]');
   const applyButton = section.querySelector('[data-action="apply-arguments"]');
   if (resetButton) resetButton.disabled = !hasNonDefault;
-  if (applyButton) applyButton.disabled = !hasPendingChanges;
+  if (applyButton) applyButton.disabled = !hasPendingChanges || pendingArgumentWrites.has(moduleArgumentsState.moduleID);
 }
 
 async function applyModuleArguments() {
-  if (!moduleArgumentsState?.moduleID || selectedID !== moduleArgumentsState.moduleID) return;
+  const current = moduleArgumentsState;
+  if (!current || selectedID !== current.moduleID || pendingArgumentWrites.has(current.moduleID)) return;
   const values = readArgumentValuesFromDOM();
+  pendingArgumentWrites.add(current.moduleID);
+  refreshArgumentActions();
   try {
-    const result = await api(`/api/modules/${moduleArgumentsState.moduleID}/arguments`, {
+    const result = await api(`/api/modules/${current.moduleID}/arguments`, {
       method: 'PUT',
       json: { values }
     });
+    if (current !== moduleArgumentsState) return;
     showToast(result.message || '模块参数已保存');
     moduleArgumentsState = {
-      ...moduleArgumentsState,
-      arguments: moduleArgumentsState.arguments.map(argument => ({
+      ...current,
+      arguments: current.arguments.map(argument => ({
         ...argument,
         value: values[argument.key] ?? argument.defaultValue
       }))
     };
-    refreshArgumentActions();
     await loadState(false, false);
   } catch (error) {
     showToast(error.message, true);
+  } finally {
+    pendingArgumentWrites.delete(current.moduleID);
+    if (moduleArgumentsState?.moduleID === current.moduleID) refreshArgumentActions();
   }
 }
 
@@ -1033,7 +1087,7 @@ function previewShell(label, editable) {
   previewSearchIndex = -1;
   previewEditorMirrorDirty = false;
   return `<section class="preview-shell">
-    <div class="preview-toolbar"><span class="preview-label">${escapeHTML(label)}</span><button class="button copy-button" data-action="copy-preview"><span class="symbol" data-symbol="copy"></span>拷贝全部</button>${editable ? `<button class="button" data-action="restore-preview"><span class="symbol" data-symbol="arrow.uturn.backward"></span>恢复</button><button class="button primary" data-action="save-preview" disabled>写入</button>` : ''}</div>
+    <div class="preview-toolbar"><span class="preview-label">${escapeHTML(label)}</span><button class="button copy-button" data-action="copy-preview" disabled><span class="symbol" data-symbol="copy"></span>拷贝全部</button>${editable ? `<button class="button" data-action="restore-preview" disabled><span class="symbol" data-symbol="arrow.uturn.backward"></span>恢复</button><button class="button primary" data-action="save-preview" disabled>写入</button>` : ''}</div>
     <div class="preview-code-stage">
       <div class="preview-search-wrap">
         <div class="preview-search-field">
@@ -1054,21 +1108,32 @@ function previewShell(label, editable) {
 async function loadPreview(path, editable) {
   const generation = ++previewLoadGeneration;
   previewPath = path;
+  previewText = previewSavedText = '';
+  previewETag = null;
   const target = document.querySelector(editable ? '#code-editor' : '#code-view');
   if (editable && target) target.disabled = true;
   try {
+    // A quick round trip to the same editor must read back the completed write.
+    const pending = pendingPreviewWrites.get(path);
+    if (pending) {
+      await pending.catch(() => {});
+      if (generation !== previewLoadGeneration || !target?.isConnected) return;
+    }
     const { data: text, etag } = await api(path, { metadata: true });
     if (generation !== previewLoadGeneration || !target?.isConnected) return;
     previewText = text; previewSavedText = text; previewETag = etag;
+    document.querySelector('[data-action="copy-preview"]').disabled = false;
     if (editable) {
       try {
         const draft = JSON.parse(localStorage.getItem(previewDraftKey(path)) || 'null');
         if (draft && typeof draft.text === 'string' && typeof draft.base === 'string' && draft.text !== text) {
-          previewText = draft.text; previewSavedText = draft.base; previewETag = draft.etag;
+          previewText = draft.text; previewSavedText = draft.base;
+          if (draft.base !== text) previewETag = draft.etag;
           showToast(draft.base === text ? '已恢复未保存草稿' : '草稿已恢复；服务器内容已变化，保存前请拷贝草稿并重新载入比较。', draft.base !== text);
         }
       } catch (_) {}
       target.value = previewText; target.disabled = false;
+      document.querySelector('[data-action="restore-preview"]').disabled = !previewETag;
       previewEditorMirrorDirty = true; rebuildPreviewEditorMirror();
       const save = document.querySelector('[data-action="save-preview"]');
       if (save) save.disabled = previewText === previewSavedText;
@@ -1080,7 +1145,15 @@ async function loadPreview(path, editable) {
       target.addEventListener('scroll', syncPreviewEditorHighlightScroll, { passive: true });
     } else { setTemplateHTML(target, highlightCode(text)); }
     refreshPreviewSearch(false);
-  } catch (error) { if (generation === previewLoadGeneration) showToast(error.message, true); }
+  } catch (error) {
+    if (generation !== previewLoadGeneration || !target?.isConnected) return;
+    const message = '预览加载失败，请点按“预览”重试。';
+    if (editable) {
+      target.value = message;
+      document.querySelector('#code-editor-highlight-layer').textContent = message;
+    } else target.textContent = message;
+    showToast(error.message, true);
+  }
 }
 
 
@@ -1263,7 +1336,10 @@ async function handleDetailClick(event) {
   case 'toggle-all-modules':
     if (source) {
       const platformId = source.dataset.platformId;
-      const allEnabled = source.textContent.trim() === '全部停用';
+      const platform = state.platforms.find(item => item.id === platformId);
+      if (!platform) return;
+      const allEnabled = state.modules.length > 0 && state.modules.every(m => platform.enabledModules.includes(m.id));
+      source.disabled = true;
       try {
         const result = await api(`/api/combined/platforms/${platformId}/modules/enabled`, {
           method: 'POST', json: { enabled: !allEnabled }
@@ -1272,7 +1348,7 @@ async function handleDetailClick(event) {
         await loadState(false, true);
       } catch (error) {
         showToast(error.message, true);
-      }
+      } finally { source.disabled = false; }
     }
     break;
   case 'tab-info': detailTab = 'info'; renderDetail(false); break;
@@ -1294,8 +1370,8 @@ async function handleDetailClick(event) {
   case 'delete': if (module) await deleteModule(module); break;
   case 'copy': await copyText(source.dataset.value, source); break;
   case 'copy-preview': await copyText(previewText, source); break;
-  case 'save-preview': if (module) await savePreview(module); break;
-  case 'restore-preview': if (module) await restorePreview(module); break;
+  case 'save-preview': if (module) await writePreview(module, false); break;
+  case 'restore-preview': if (module) await writePreview(module, true); break;
   case 'preview-search-previous': movePreviewSearch(-1); break;
   case 'preview-search-next': movePreviewSearch(1); break;
 
@@ -1336,6 +1412,7 @@ async function handleDetailChange(event) {
   if (platformToggle) {
     const platformId = platformToggle.dataset.platformId;
     const moduleId = platformToggle.dataset.platformModuleToggle;
+    platformToggle.disabled = true;
     try {
       const result = await api(`/api/combined/platforms/${platformId}/modules/${moduleId}/enabled`, {
         method: 'POST', json: { enabled: platformToggle.checked }
@@ -1343,9 +1420,9 @@ async function handleDetailChange(event) {
       showToast(result.message);
       await loadState(false, true);
     } catch (error) {
-      platformToggle.checked = !platformToggle.checked;
+      platformToggle.checked = state.platforms.find(p => p.id === platformId)?.enabledModules.includes(moduleId) ?? !platformToggle.checked;
       showToast(error.message, true);
-    }
+    } finally { platformToggle.disabled = false; }
     return;
   }
   const individualExport = event.target.closest('[data-individual-icloud-export]');
@@ -1590,6 +1667,7 @@ function selectItem(id, pushHistory = true) {
     const url = new URL(location.href);
     url.searchParams.set('module', id);
     const relayIndex = Number(history.state?.relayIndex ?? 0) + 1;
+    lastHistoryIndex = relayIndex;
     history.pushState({ surgeRelay: true, view: 'detail', module: id, cameFromList, relayIndex, relayMaxIndex: relayIndex }, '', url);
   }
   renderSidebar(); renderDetail(false);
@@ -1695,6 +1773,7 @@ function cleanSearchQuery(query) {
 }
 
 let currentIconEditingModule = null;
+let iconSearchSequence = 0;
 let pendingIconURL = null;
 let hasPendingIconSelection = false;
 
@@ -1706,6 +1785,7 @@ function updateIconEditorPreview(url) {
 
 function openIconEditor(module) {
   currentIconEditingModule = module;
+  ++iconSearchSequence;
   
   const customInput = document.getElementById('custom-icon-url-input');
   const searchInput = document.getElementById('icon-search-input');
@@ -1729,6 +1809,7 @@ function openIconEditor(module) {
 }
 
 async function performIconSearch() {
+  const sequence = ++iconSearchSequence;
   const searchInput = document.getElementById('icon-search-input');
   const resultsContainer = document.getElementById('icon-search-results');
   const regionSelect = document.getElementById('icon-search-region-select');
@@ -1748,6 +1829,7 @@ async function performIconSearch() {
   
   try {
     const results = await api(`/api/appstore/search?q=${encodeURIComponent(query)}&region=${encodeURIComponent(region)}`);
+    if (sequence !== iconSearchSequence || !ui.iconDialog.open) return;
     if (!results || results.length === 0) {
       setTemplateHTML(resultsContainer, '<div class="icon-search-empty">未找到相关图标</div>');
       return;
@@ -1774,6 +1856,7 @@ async function performIconSearch() {
       });
     });
   } catch (error) {
+    if (sequence !== iconSearchSequence || !ui.iconDialog.open) return;
     setTemplateHTML(resultsContainer, `<div class="icon-search-empty icon-search-error">搜索失败：${escapeHTML(error.message)}</div>`);
   }
 }
@@ -2642,7 +2725,7 @@ function githubSyncSettingsMarkup(settings, tokenPlaceholder) {
   const showsTestButton = isStoredGitHub && (settingsDraftDirty || !isVerified);
   const showsSwitchButton = selectedMode === 'gitHub' && !isStoredGitHub;
   const actions = [
-    showsTestButton ? '<button class="button" data-settings-action="test-github">验证并保存配置</button>' : '',
+    isStoredGitHub ? '<button class="button" data-settings-action="test-github">验证并保存配置</button>' : '',
     showsSwitchButton ? '<button class="button primary" data-settings-action="switch-storage" data-mode="gitHub">验证并切换到 GitHub</button>' : ''
   ].filter(Boolean).join('');
   return `
@@ -2654,8 +2737,8 @@ function githubSyncSettingsMarkup(settings, tokenPlaceholder) {
         <label><span>公共地址</span><input type="url" data-settings-control="githubPublicBaseURL" value="${escapeAttribute(settings.githubPublicBaseURL)}"></label>
       </div>
       <div class="settings-info-row"><small>公共地址用于生成可在 Surge 中长期使用的稳定订阅地址。</small></div>
-      ${settings.storageMode === 'gitHub' && settings.githubRepositoryIsPrivate === true ? '<div class="settings-success">GitHub 与 Cloudflare 已验证，汇总模块将通过 GitHub 私有仓库同步并通过 Cloudflare Worker 分发。</div>' : ''}
-    </div>${actions ? `<div class="settings-actions settings-actions-footer settings-sync-footer">${actions}</div>` : ''}</section>`;
+      ${isVerified && !settingsDraftDirty ? '<div class="settings-success">GitHub 与 Cloudflare 已验证，汇总模块将通过 GitHub 私有仓库同步并通过 Cloudflare Worker 分发。</div>' : ''}
+    </div><div class="settings-actions settings-actions-footer settings-sync-footer" ${showsTestButton || showsSwitchButton ? '' : 'hidden'}>${actions}</div></section>`;
 }
 
 function diagnosticsSettingsMarkup(settings) {
@@ -2717,6 +2800,8 @@ async function handleSettingsClick(event) {
   }
   const action = event.target.closest('[data-settings-action]');
   if (!action) return;
+  const syncControls = action.closest('.settings-sync-section')?.querySelectorAll('[data-settings-control]') || [];
+  syncControls.forEach(control => { control.disabled = true; });
   const shouldShowLoading = ['refresh-script-hub', 'test-github', 'switch-storage', 'clear-diagnostics'].includes(action.dataset.settingsAction);
   if (shouldShowLoading) {
     action.disabled = true;
@@ -2740,7 +2825,7 @@ async function handleSettingsClick(event) {
       const mode = action.dataset.mode;
       const payload = mode === 'gitHub' ? githubSettingsPayload(mode) : { storageMode: mode };
       if (mode === 'gitHub') await api('/api/settings/sync/test', { method: 'POST', json: payload });
-      await api('/api/settings/sync', { method: 'PUT', json: payload });
+      await api('/api/settings/sync', { method: 'PUT', json: { storageMode: mode } });
     } else if (action.dataset.settingsAction === 'clear-diagnostics') {
       await api('/api/settings/diagnostics/clear', { method: 'POST' });
     } else if (action.dataset.settingsAction === 'export-diagnostics') {
@@ -2748,6 +2833,7 @@ async function handleSettingsClick(event) {
       return;
     }
     await loadState(false, true);
+    if (!action.isConnected) return;
     settingsDraftStorageMode = null;
     settingsDraftDirty = false;
     renderWebSettings();
@@ -2755,6 +2841,8 @@ async function handleSettingsClick(event) {
     action.disabled = false;
     action.classList.remove('loading');
     showToast(error.message, true);
+  } finally {
+    syncControls.forEach(control => { control.disabled = false; });
   }
 }
 
@@ -2763,8 +2851,10 @@ function handleSettingsInput(event) {
   if (!control) return;
   if (['githubRepository', 'githubToken', 'githubPublicBaseURL'].includes(control.dataset.settingsControl)) {
     settingsDraftDirty = true;
-    const testButton = ui.settingsContent.querySelector('[data-settings-action="test-github"]');
-    if (testButton && state?.settings?.storageMode === 'gitHub') testButton.hidden = false;
+    const success = ui.settingsContent.querySelector('.settings-success');
+    if (success) success.hidden = true;
+    const actions = ui.settingsContent.querySelector('.settings-sync-footer');
+    if (actions) actions.hidden = false;
   }
 }
 
@@ -2818,60 +2908,59 @@ function localizedOutcome(outcome) {
 async function deleteModule(module) {
   const accepted = await askConfirmation('删除模块？', `“${module.name}”会从 Surge Relay 和总模块中移除。`, '删除');
   if (!accepted) return;
-  try { const result = await api(`/api/modules/${module.id}`, { method: 'DELETE' }); selectedID = 'combined'; showToast(result.message); await loadState(false, true); }
+  try { const result = await api(`/api/modules/${module.id}`, { method: 'DELETE' }); showToast(result.message); await loadState(false, true); }
   catch (error) { showToast(error.message, true); }
 }
 
-async function savePreview(module) {
+async function writePreview(module, restore) {
   const path = `/api/modules/${module.id}/preview`;
-  if (path !== previewPath || pendingPreviewWrites.has(path)) return;
+  const editor = document.querySelector('#code-editor');
+  if (!editor || editor.disabled || path !== previewPath || pendingPreviewWrites.has(path)) return;
   if (!previewETag) { showToast('缺少服务器内容版本，请拷贝草稿并重新载入。', true); return; }
-  const submitted = previewText, generation = previewLoadGeneration, etag = previewETag;
-  pendingPreviewWrites.add(path);
-  const save = document.querySelector('[data-action="save-preview"]');
-  if (save) save.disabled = true;
+  if (restore && !await askConfirmation('恢复转换结果？', `“${module.name}”的手动修改会被丢弃。`, '恢复')) return;
+  if (!editor.isConnected || pendingPreviewWrites.has(path)) return;
+
+  const submitted = previewText, etag = previewETag;
+  const saveButton = document.querySelector('[data-action="save-preview"]');
+  const restoreButton = document.querySelector('[data-action="restore-preview"]');
+  saveButton.disabled = restoreButton.disabled = true;
+  const request = restore
+    ? api(path, { method: 'DELETE', headers: { 'If-Match': etag }, metadata: true })
+    : api(path, { method: 'PUT', headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-Match': etag }, body: submitted });
+  pendingPreviewWrites.set(path, request);
   try {
-    const result = await api(path, { method: 'PUT', headers: { 'Content-Type': 'text/plain; charset=utf-8', 'If-Match': etag }, body: submitted });
-    // Reload the canonical saved value, without overwriting input typed during the request.
-    const server = { data: result.content, etag: result.etag };
-    if (previewPath === path && generation === previewLoadGeneration) {
-      previewSavedText = server.data; previewETag = server.etag;
+    const result = await request;
+    const content = restore ? result.data : result.content;
+    if (editor.isConnected) {
+      previewSavedText = content;
+      previewETag = result.etag;
       if (previewText === submitted) {
-        previewText = server.data;
-        const editor = document.querySelector('#code-editor');
-        if (editor) editor.value = previewText;
+        previewText = editor.value = content;
         previewEditorMirrorDirty = true;
+        refreshPreviewSearch(false);
       }
       persistPreviewDraft();
+    } else {
+      // Only reconcile this editor's draft. Another tab may have replaced it.
+      const key = previewDraftKey(path);
+      try {
+        const draft = JSON.parse(localStorage.getItem(key) || 'null');
+        if (draft?.etag === etag && draft.text === editor.value) {
+          if (draft.text === submitted || draft.text === content) localStorage.removeItem(key);
+          else localStorage.setItem(key, JSON.stringify({ text: draft.text, base: content, etag: result.etag }));
+        }
+      } catch (_) { showToast('浏览器无法更新本地草稿。', true); }
     }
-    showToast(result.message);
+    showToast(restore ? '已恢复转换结果' : result.message);
   } catch (error) { showToast(error.message, true); }
   finally {
     pendingPreviewWrites.delete(path);
-    if (save?.isConnected) save.disabled = previewText === previewSavedText;
+    if (editor.isConnected) {
+      saveButton.disabled = previewText === previewSavedText;
+      restoreButton.disabled = !previewETag;
+    }
   }
 }
-
-async function restorePreview(module) {
-  const path = `/api/modules/${module.id}/preview`;
-  if (path !== previewPath || pendingPreviewWrites.has(path) || !previewETag) return;
-  if (!await askConfirmation('恢复转换结果？', `“${module.name}”的手动修改会被丢弃。`, '恢复')) return;
-  const submitted = previewText, generation = previewLoadGeneration, etag = previewETag;
-  pendingPreviewWrites.add(path);
-  try {
-    const response = await api(path, { method: 'DELETE', headers: { 'If-Match': etag }, metadata: true });
-    if (path === previewPath && generation === previewLoadGeneration) {
-      previewSavedText = response.data; previewETag = response.etag;
-      if (previewText === submitted) { previewText = response.data; document.querySelector('#code-editor').value = response.data; }
-      persistPreviewDraft(); previewEditorMirrorDirty = true; refreshPreviewSearch(false);
-      document.querySelector('[data-action="save-preview"]').disabled = previewText === previewSavedText;
-    }
-    showToast('已恢复转换结果');
-  } catch (error) { showToast(error.message, true); }
-  finally { pendingPreviewWrites.delete(path); }
-}
-
-
 
 function openDialog(dialog) {
   dialog.classList.remove('is-closing');
@@ -3092,3 +3181,6 @@ ui.advancedOptions.addEventListener('click', event => {
     persistPairedOptions(editor);
   }
 });
+
+// Start only after all script-level state has been initialized.
+loadState(true, true).finally(startStateEvents);
